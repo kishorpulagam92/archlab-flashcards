@@ -1,0 +1,43 @@
+---
+title: "Apache Spark Shuffle & Skew Optimization"
+difficulty: "advanced"
+tags: ["apache spark", "shuffle", "data skew", "partitioning", "broadcast join"]
+definition: "A Spark Shuffle is the expensive process of redistributing data across cluster nodes during operations like groupByKey, reduceByKey, or joins, and data skew occurs when uneven data distribution causes individual worker nodes to bottleneck."
+---
+
+## Why It Matters
+
+Shufflings involve disk I/O, network serialization, and memory allocation, making it the most common cause of Spark job failures (OutOfMemory errors) and slow performance. Minimizing shuffles and fixing skew is the core of senior Spark tuning.
+
+## Key Takeaways
+
+- Triggered by wide transformations: `groupBy()`, `join()`, `distinct()`, `repartition()`.
+- Data Skew happens when a single join key (e.g. `NULL` or a default ID like `0`) has millions of rows while other keys have few.
+- Broadcast Joins (`broadcast(df)`) eliminate shuffles completely when joining large tables with small dimension tables (< 10MB by default).
+- Salting technique adds random prefixes to skewed keys to distribute them evenly across workers before joining.
+
+## Real-World Example
+
+Fixing a shuffle bottleneck using a Broadcast Join in PySpark:
+
+```python
+from pyspark.sql.functions import broadcast
+
+# Standard Join -> Triggers expensive full cluster shuffle
+# df_large (100 GB), df_small (5 MB)
+df_joined = df_large.join(df_small, "store_id")
+
+# Optimized Broadcast Join -> No Shuffle! Small table sent to all executors.
+df_optimized = df_large.join(broadcast(df_small), "store_id")
+```
+
+## Interview Question
+
+**Q:** How do you identify and mitigate data skew in a Spark job?
+
+**A:** 
+1. **Identification**: Observe the Spark UI stage details. If 99 tasks complete in seconds but 1 task hangs for 30 minutes, or if executor memory spikes on a single node, data skew is present.
+2. **Mitigation Strategies**:
+   - Filter out `NULL` or default skew keys before joining.
+   - Use Broadcast Joins if one table is small enough.
+   - Apply **Salting**: Append a random integer (e.g., `0-9`) to the skew key in the left table, and explode the right table to match those salted keys, spreading the heavy key across multiple partitions.

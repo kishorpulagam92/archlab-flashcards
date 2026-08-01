@@ -1,0 +1,28 @@
+---
+title: "What is a Data Lakehouse?"
+difficulty: "beginner"
+tags: ["lakehouse", "architecture", "delta lake", "data warehouse"]
+definition: "A Data Lakehouse is a modern data architecture that combines the flexibility and cost-efficiency of a data lake with the data management and ACID transaction capabilities of a data warehouse."
+---
+
+## Why It Matters
+
+The data lakehouse eliminates the need to maintain separate data lake and data warehouse systems. This simplifies data architecture, reduces data duplication, and enables both BI and ML workloads on the same data.
+
+## Key Takeaways
+
+- Combines the best of data lakes and data warehouses
+- Supports ACID transactions on top of cloud object storage
+- Enables schema enforcement and governance on raw data
+- Reduces data pipeline complexity and cost
+- Technologies include Delta Lake, Apache Iceberg, and Apache Hudi
+
+## Real-World Example
+
+A retail company previously maintained a data lake in S3 for data science and a Snowflake warehouse for BI reporting. By adopting a lakehouse architecture with Delta Lake, they unified their storage, reduced ETL jobs by 40%, and enabled real-time analytics directly on their data lake.
+
+## Interview Question
+
+**Q:** What are the key differences between a data lakehouse and a traditional data warehouse?
+
+**A:** A data lakehouse stores data on cheap cloud object storage (like S3) rather than proprietary storage, supports open file formats (Parquet, ORC), provides ACID transactions through table formats like Delta Lake or Iceberg, and supports both BI queries and ML workloads. A traditional data warehouse uses proprietary storage, is optimized primarily for SQL analytics, and typically costs more per terabyte.

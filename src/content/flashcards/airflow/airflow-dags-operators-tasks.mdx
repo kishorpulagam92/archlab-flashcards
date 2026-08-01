@@ -1,0 +1,59 @@
+---
+title: "Apache Airflow: DAGs, Operators, and Tasks"
+difficulty: "beginner"
+tags: ["airflow", "dag", "operators", "orchestration", "data pipelines", "python"]
+definition: "Apache Airflow is a Python-based platform to programmatically author, schedule, and monitor workflows defined as Directed Acyclic Graphs (DAGs) of Tasks created via Operators."
+---
+
+## Why It Matters
+
+Airflow is the de-facto industry standard for orchestrating batch data pipelines. It provides dependency management, automated retries, alert callbacks, and centralized pipeline observability across enterprise tools like Spark, Snowflake, dbt, and cloud services.
+
+## Key Takeaways
+
+- **DAG (Directed Acyclic Graph)**: A collection of tasks organized with explicit directional dependencies and no cyclic loops.
+- **Operator**: A blueprint for a single task (e.g. `PythonOperator`, `BashOperator`, `SnowflakeOperator`, `S3ToSnowflakeOperator`).
+- **Task**: An instantiated Operator node within a DAG execution.
+- **Task Instance**: A specific run of a task for a specific logical execution date (`data_interval_start`).
+
+## Real-World Example
+
+Defining an Airflow DAG pipeline using Python TaskFlow API:
+
+```python
+from airflow.decorators import dag, task
+from datetime import datetime
+
+@dag(
+    schedule_interval="@daily",
+    start_date=datetime(2026, 1, 1),
+    catchup=False,
+    tags=["sales", "etl"]
+)
+def sales_etl_pipeline():
+
+    @task()
+    def extract():
+        return {"orders": 1500}
+
+    @task()
+    def transform(data: dict):
+        return data["orders"] * 1.05
+
+    @task()
+    def load(result: float):
+        print(f"Loaded revenue: {result}")
+
+    # Define task dependencies
+    raw_data = extract()
+    transformed = transform(raw_data)
+    load(transformed)
+
+sales_etl_pipeline()
+```
+
+## Interview Question
+
+**Q:** What is the difference between `execution_date` (or `logical_date`) and actual wall-clock execution time in Airflow?
+
+**A:** In Airflow, `logical_date` (formerly `execution_date`) refers to the **start of the schedule interval being processed**, NOT when the pipeline physically executes. For a daily DAG running for interval `2026-08-01`, the pipeline physically triggers at `2026-08-02 00:00:00` (after the interval closes). This design ensures data pipelines process data deterministically for fixed time windows.

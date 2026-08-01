@@ -1,0 +1,42 @@
+---
+title: "Data Lineage & Metadata Cataloging"
+difficulty: "intermediate"
+tags: ["data governance", "data lineage", "metadata", "cataloging", "compliance", "openlineage"]
+definition: "Data Lineage is the process of tracking and visualizing the complete lifecycle of data as it flows from origin to destination across pipelines, transformations, and consumption layers."
+---
+
+## Why It Matters
+
+In enterprise data platforms with thousands of pipelines, understanding downstream impacts before modifying a database column is critical. Data Lineage enables root-cause analysis during outages, automated impact analysis, and compliance with regulations like GDPR and BCBS 239.
+
+## Key Takeaways
+
+- **Table-Level vs Column-Level Lineage**: Table-level tracks dataset movement; Column-level tracks individual attribute derivations through SQL transformations.
+- **Data Catalog Tools**: Alation, Collibra, Apache Atlas, OpenMetadata, Unity Catalog.
+- **OpenLineage Standard**: An open API framework for collecting lineage metadata from Airflow, Spark, dbt, and Flink in real time.
+- Lineage helps identify orphaned or unused data assets, optimizing cloud storage and query compute costs.
+
+## Real-World Example
+
+Impact Analysis via OpenLineage tracking:
+
+```
+[ Upstream DB: MySQL `orders` table ]
+             │
+             ▼ (Airflow / Spark ETL)
+[ Staging: `stg_orders` ]
+             │
+             ▼ (dbt Transformation)
+[ Gold Layer: `fact_revenue` ]
+             │
+             ├───> [ Tableau Dashboard: Executive KPI ]
+             └───> [ AI Model: Churn Predictor ]
+```
+
+*If `orders.amount` data type changes, Lineage alerts downstream owners of the Executive KPI dashboard and Churn AI Model.*
+
+## Interview Question
+
+**Q:** How can automated column-level data lineage be captured in a modern SQL-based data stack?
+
+**A:** Modern data tools capture column-level lineage by parsing SQL execution logs or ASTs (Abstract Syntax Trees). Tools like `sqllineage` or built-in engines (dbt docs, Databricks Unity Catalog, BigQuery Dataplex) analyze `SELECT`, `JOIN`, and `INSERT` statements to map input columns directly to output target columns without requiring manual annotation.

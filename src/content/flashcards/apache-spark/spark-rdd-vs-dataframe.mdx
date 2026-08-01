@@ -1,0 +1,41 @@
+---
+title: "Spark RDD vs. DataFrame vs. Dataset"
+difficulty: "beginner"
+tags: ["apache spark", "rdd", "dataframe", "dataset", "catalyst"]
+definition: "Resilient Distributed Datasets (RDDs) are Spark's low-level distributed object collection, while DataFrames and Datasets are higher-level structured abstractions that leverage Spark's Catalyst Optimizer for automatic query execution tuning."
+---
+
+## Why It Matters
+
+Understanding when to use RDDs vs. DataFrames is fundamental to Spark engineering. DataFrames provide schema structure and enable Catalyst Optimization and Tungsten memory management, resulting in up to 10x faster execution and lower memory overhead compared to raw RDD operations.
+
+## Key Takeaways
+
+- **RDD**: Low-level, strongly typed, functional API (map, filter). No schema, no automatic optimization.
+- **DataFrame**: High-level API organized into named columns (conceptually like a distributed SQL table). Built on Catalyst & Tungsten.
+- **Dataset**: Type-safe extension of DataFrame available in Scala/Java (combines object-oriented API with Catalyst optimizations).
+- Modern Spark development should default to DataFrames / Spark SQL unless low-level unstructured data manipulation is strictly required.
+
+## Real-World Example
+
+Comparing functional RDD syntax vs optimized DataFrame PySpark API:
+
+```python
+# Unoptimized RDD approach
+rdd_result = sc.textFile("s3://bucket/logs.txt") \
+    .filter(lambda line: "ERROR" in line) \
+    .map(lambda line: (line.split("\t")[0], 1)) \
+    .reduceByKey(lambda a, b: a + b)
+
+# Catalyst-Optimized DataFrame approach
+df = spark.read.text("s3://bucket/logs.txt")
+df_result = df.filter(df.value.contains("ERROR")) \
+    .groupBy("value") \
+    .count()
+```
+
+## Interview Question
+
+**Q:** Why are PySpark DataFrames significantly faster than PySpark RDDs?
+
+**A:** PySpark RDDs require serializing Python objects back and forth across the JVM-Python boundary via Py4J for every execution step. DataFrames, however, compile execution plans down to optimized JVM bytecode through the Catalyst Optimizer and store data off-heap in native memory using the Tungsten Engine. The Python driver only passes logical execution plans, avoiding JVM-Python data serialization overhead.

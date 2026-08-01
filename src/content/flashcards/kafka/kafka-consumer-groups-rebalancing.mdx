@@ -1,0 +1,41 @@
+---
+title: "Kafka Consumer Groups & Rebalancing"
+difficulty: "intermediate"
+tags: ["kafka", "consumer group", "rebalance", "scalability", "event processing"]
+definition: "A Consumer Group is a group of consumer instances working together to consume data from a Kafka topic, where each partition is assigned to exactly one consumer instance within the group to enable parallel consumption."
+---
+
+## Why It Matters
+
+Consumer Groups allow streaming applications to scale throughput horizontally by adding more consumer instances. When consumer nodes crash or new ones are added, Kafka triggers a **Rebalance** to reassign topic partitions across the remaining healthy instances.
+
+## Key Takeaways
+
+- Max parallelism for a Consumer Group equals the number of partitions in the topic (extra consumers will sit idle).
+- **Group Coordinator**: A Kafka broker responsible for managing group membership and triggering rebalances.
+- **Static Membership** and **Cooperative Sticky Assignors** prevent massive application downtime during rebalances by reassigning only necessary partitions.
+- Offsets are committed back to a special internal topic (`__consumer_offsets`) to record consumption progress.
+
+## Real-World Example
+
+Partition assignment scaling in a Consumer Group:
+
+```
+Topic: order_events (4 Partitions: P0, P1, P2, P3)
+
+Case A: 2 Consumers in Group 'analytics-app'
+  - Consumer 1: assigned P0, P1
+  - Consumer 2: assigned P2, P3
+
+Case B: 4 Consumers in Group 'analytics-app'
+  - Consumer 1: P0 | Consumer 2: P1 | Consumer 3: P2 | Consumer 4: P3
+
+Case C: 5 Consumers in Group 'analytics-app'
+  - Consumer 5: Idle (0 partitions assigned)
+```
+
+## Interview Question
+
+**Q:** What causes a "Stop-the-World" Rebalance in Kafka, and how can modern assignors mitigate it?
+
+**A:** Historically, the `Eager` assignor revoked all partition assignments from all consumers during a rebalance, pausing processing across the entire consumer group until re-assignment completed ("Stop-the-World"). Modern Kafka versions use the `CooperativeStickyAssignor` (Cooperative Rebalancing), which allows consumers to continue reading unaffected partitions while only revoking and reassigning partitions that actually need to move, minimizing latency spikes during node restarts or deployments.

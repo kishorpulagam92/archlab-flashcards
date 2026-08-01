@@ -1,0 +1,36 @@
+---
+title: "Star Schema vs. Snowflake Schema"
+difficulty: "beginner"
+tags: ["data modeling", "star schema", "snowflake schema", "dimensional modeling", "kimball"]
+definition: "Star Schema is a dimensional data modeling technique where a central Fact table connects directly to denormalized Dimension tables, whereas Snowflake Schema normalizes dimension tables into multiple sub-tables."
+---
+
+## Why It Matters
+
+Designing analytical data models for warehouses like Snowflake, Databricks, or BigQuery directly impacts query performance and BI tool usability. Star Schema simplifies SQL queries and accelerates aggregations, making it the industry standard for modern data warehousing.
+
+## Key Takeaways
+
+- **Star Schema**: Denormalized dimension tables. Faster query performance, simpler SQL joins, slightly higher storage redundancy.
+- **Snowflake Schema**: Normalized dimension tables (e.g. `dim_product` -> `dim_subcategory` -> `dim_category`). Saves storage space, reduces redundancy, but increases join complexity and slows analytical queries.
+- Modern cloud warehouses (columnar storage) perform best with Star Schema due to minimized JOIN overhead.
+
+## Real-World Example
+
+Star Schema representation for E-commerce analytics:
+
+```
+[ Fact_Sales ]
+  ├── date_key        ---> [ Dim_Date ]
+  ├── customer_key    ---> [ Dim_Customer ]
+  ├── product_key     ---> [ Dim_Product ] (contains category & brand in same table)
+  └── store_key       ---> [ Dim_Store ]
+```
+
+In contrast, a Snowflake Schema would split `Dim_Product` into `Dim_Product`, `Dim_Subcategory`, and `Dim_Category` connected via foreign keys.
+
+## Interview Question
+
+**Q:** Why is Star Schema preferred over Snowflake Schema in modern cloud data warehouses like Snowflake, BigQuery, and Databricks?
+
+**A:** Modern cloud warehouses use columnar storage and massive parallel processing (MPP). Column compression makes storage very cheap, eliminating the main benefit of normalizing dimensions in Snowflake schema. Furthermore, JOIN operations across multiple normalized dimension tables incur network shuffle and memory overhead. Star Schema minimizes joins, leading to faster analytical queries and simpler reporting for BI tools like Tableau or PowerBI.

@@ -1,0 +1,46 @@
+---
+title: "Common Table Expressions (CTEs) vs. Subqueries"
+difficulty: "beginner"
+tags: ["sql", "cte", "subquery", "readability", "optimization"]
+definition: "A Common Table Expression (CTE) is a temporary named result set defined using a WITH clause that improves query readability and modularity, whereas a subquery is an un-named query nested inside another SQL statement."
+---
+
+## Why It Matters
+
+Complex enterprise SQL transformations can span hundreds of lines. Using nested subqueries creates unreadable 'spaghetti code' that is difficult to debug and maintain. CTEs break logic down into clear sequential steps, making code readable, reusable within the query, and easier for execution engines to optimize.
+
+## Key Takeaways
+
+- CTEs use the `WITH cte_name AS (...)` syntax to create readable, modular SQL logic.
+- CTEs can be referenced multiple times within the same main query.
+- Recursive CTEs enable querying hierarchical or graph data (e.g., organizational charts, bill of materials).
+- Modern query optimizers (in PostgreSQL, Snowflake, Spark SQL) inline CTEs similarly to subqueries, meaning performance is usually identical.
+
+## Real-World Example
+
+Refactoring a nested subquery into a clean CTE pipeline:
+
+```sql
+WITH high_value_customers AS (
+  SELECT customer_id, SUM(total_amount) AS lifetime_value
+  FROM orders
+  GROUP BY customer_id
+  HAVING SUM(total_amount) > 10000
+),
+recent_logins AS (
+  SELECT DISTINCT customer_id
+  FROM user_activity
+  WHERE login_date >= CURRENT_DATE - INTERVAL '30 days'
+)
+SELECT 
+  c.customer_id,
+  c.lifetime_value
+FROM high_value_customers c
+JOIN recent_logins r ON c.customer_id = r.customer_id;
+```
+
+## Interview Question
+
+**Q:** Are CTEs always materialized in memory, and how do they impact query performance compared to subqueries?
+
+**A:** In modern database engines (like Snowflake, BigQuery, and PostgreSQL 12+), CTEs are not automatically materialized. The query optimizer inlines them and creates an optimized execution plan similar to subqueries. However, in older database versions (or when using explicit `MATERIALIZED` hints in PostgreSQL), CTEs acted as optimization fences. Today, CTEs should primarily be chosen for readability, maintainability, and code reuse.

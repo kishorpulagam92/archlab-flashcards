@@ -1,0 +1,39 @@
+---
+title: "Delta Lake ACID Transactions & Transaction Log"
+difficulty: "beginner"
+tags: ["databricks", "delta lake", "acid", "transaction log", "time travel"]
+definition: "Delta Lake is an open-source storage layer that brings ACID transactions to Apache Spark and cloud object storage using a file-based JSON transaction log (_delta_log)."
+---
+
+## Why It Matters
+
+Standard Parquet files on cloud storage (S3/GCS/ADLS) lack transaction isolation, making concurrent writes risky and leading to corrupted reads during active pipeline writes. Delta Lake solves this by tracking data changes in a transaction log, enabling reliable concurrent batch and streaming pipelines.
+
+## Key Takeaways
+
+- **ACID Guarantee**: Atomicity, Consistency, Isolation, and Durability on cloud object stores.
+- **Transaction Log (`_delta_log/`)**: Commits changes as ordered JSON files (`000000.json`, `000001.json`). Checkpoint Parquet files are generated every 10 commits.
+- **Time Travel**: Query previous snapshots of data using `VERSION AS OF` or `TIMESTAMP AS OF`.
+- Features like `OPTIMIZE` (z-ordering) and `VACUUM` (purging old deleted files) maintain read performance.
+
+## Real-World Example
+
+Querying historical data versions via Delta Time Travel in PySpark:
+
+```python
+# Query data as it existed at version 5
+df_v5 = spark.read.format("delta") \
+    .option("versionAsOf", 5) \
+    .load("s3://my-bucket/delta-table")
+
+# Query data as it existed 2 days ago
+df_past = spark.read.format("delta") \
+    .option("timestampAsOf", "2026-07-30") \
+    .load("s3://my-bucket/delta-table")
+```
+
+## Interview Question
+
+**Q:** How does Delta Lake handle optimistic concurrency control when two writers commit at the same time?
+
+**A:** Delta Lake uses **Optimistic Concurrency Control (OCC)**. When a writer starts, it records the current transaction log version (e.g., version 10). When it attempts to commit, it checks if another writer committed version 11 first. If a conflict occurs, Delta Lake checks if the changes overlap. If there is no overlap (e.g. writers updated different partitions), the losing writer automatically re-reads version 11 and re-applies its commit as version 12 without failing. If an overlapping write conflict occurred, a `ConcurrentAppendException` is thrown.

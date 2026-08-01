@@ -1,0 +1,37 @@
+---
+title: "Snowflake Virtual Warehouses & Decoupled Architecture"
+difficulty: "beginner"
+tags: ["snowflake", "virtual warehouse", "architecture", "decoupled storage", "concurrency"]
+definition: "Snowflake's architecture decouples compute (Virtual Warehouses) from storage (Centralized Cloud Storage), allowing compute clusters to scale up, down, or auto-suspend independently without copying data."
+---
+
+## Why It Matters
+
+In traditional monolithic databases, scaling compute required scaling storage simultaneously, causing resource contention between ETL pipelines and BI reporting queries. Snowflake's separation of compute and storage guarantees zero resource contention: data engineering pipelines run on dedicated compute while analysts run queries on separate warehouses over the same shared data.
+
+## Key Takeaways
+
+- **3-Layer Architecture**: Database Storage, Virtual Warehouse (Compute), and Cloud Services (MetaData/Security).
+- **Virtual Warehouse Sizes**: T-shirt sizes (X-Small, Small, Medium... up to 6X-Large), where each size doubles the compute nodes and throughput.
+- **Auto-Suspend & Auto-Resume**: Automatically pauses compute when idle to save credits and resumes instantly upon receiving a query.
+- **Multi-Cluster Warehouses**: Automatically adds or removes compute clusters to handle unexpected user concurrency spikes.
+
+## Real-World Example
+
+Configuring an auto-scaling data warehouse for a BI reporting dashboard in Snowflake:
+
+```sql
+CREATE WAREHOUSE bi_reporting_wh WITH
+  WAREHOUSE_SIZE = 'MEDIUM'
+  AUTO_SUSPEND = 300            -- Suspend after 5 minutes of inactivity
+  AUTO_RESUME = TRUE            -- Resume automatically on new query
+  MIN_CLUSTER_COUNT = 1
+  MAX_CLUSTER_COUNT = 5          -- Scale out up to 5 clusters during Monday morning traffic
+  SCALING_POLICY = 'STANDARD';
+```
+
+## Interview Question
+
+**Q:** What happens to the local SSD cache when a Snowflake Virtual Warehouse is suspended or resized?
+
+**A:** Snowflake Virtual Warehouses use local SSDs on compute nodes as a performance cache. When a warehouse auto-suspends or resizes (e.g. from Medium to Large), the local SSD cache is dropped ("cold cache"). When the warehouse resumes or completes resizing, initial queries may run slightly slower as data blocks are pulled from centralized cloud storage back into the SSD cache ("warming the cache").

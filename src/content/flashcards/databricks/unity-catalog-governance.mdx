@@ -1,0 +1,38 @@
+---
+title: "Databricks Unity Catalog Architecture"
+difficulty: "intermediate"
+tags: ["databricks", "unity catalog", "governance", "data catalog", "access control"]
+definition: "Unity Catalog is a unified, cross-workspace governance solution for Databricks that provides centralized access control, auditing, lineage, and data discovery across all cloud data assets."
+---
+
+## Why It Matters
+
+Before Unity Catalog, Databricks governance relied on workspace-level Hive Metastores, making enterprise security policies fragmented and difficult to manage across multiple workspaces and clouds. Unity Catalog introduces a single 3-level namespace (`catalog.schema.table`) across the entire organization.
+
+## Key Takeaways
+
+- **3-Level Namespace**: `catalog_name.schema_name.table_name` replaces the old 2-level `schema.table` model.
+- Centralized Data Lineage automatically captures column-level data lineage across notebooks, jobs, and dashboards.
+- Universal access control using standard SQL `GRANT` and `REVOKE` statements.
+- Governs data tables (Delta/Iceberg), AI models (MLflow), files (Volume storage), and notebooks under one unified permission model.
+
+## Real-World Example
+
+Managing fine-grained access control in Unity Catalog:
+
+```sql
+-- Grant read access to a specific team on a catalog
+GRANT USE CATALOG ON CATALOG prod_analytics TO `data_engineers`;
+GRANT USE SCHEMA ON SCHEMA prod_analytics.sales TO `data_engineers`;
+GRANT SELECT ON TABLE prod_analytics.sales.monthly_revenue TO `data_engineers`;
+
+-- Row-level security filter
+CREATE ROW FILTER region_filter ON sales.monthly_revenue 
+AS (region) -> is_account_group_member(concat('grp_', region));
+```
+
+## Interview Question
+
+**Q:** How does Unity Catalog differ from the legacy Hive Metastore in Databricks?
+
+**A:** The legacy Hive Metastore is scoped to an individual Databricks workspace (or requires complex cross-workspace sharing setups), uses 2-level namespaces (`schema.table`), and relies on workspace-specific ACLs. Unity Catalog is account-level, enabling a single governance boundary across multiple Databricks workspaces and cloud regions, uses 3-level namespaces (`catalog.schema.table`), and includes native automated column-level lineage, volume storage management, and AI model governance.

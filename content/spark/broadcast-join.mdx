@@ -1,0 +1,44 @@
+---
+title: "Spark Broadcast Join Architecture"
+difficulty: "intermediate"
+tags: ["spark", "broadcast join", "optimization", "shuffle", "pyspark"]
+definition: "A Broadcast Join (also known as a Map-Side Join) is a Spark join optimization where a small DataFrame is broadcasted to all executor nodes, eliminating expensive cluster-wide shuffles."
+---
+
+## Why It Matters
+
+In large-scale data engineering pipelines, joining a 100 GB event log with a 5 MB dimension lookup table using standard Sort-Merge Join triggers massive data shuffling across the network. A Broadcast Join sends the 5 MB table directly to each executor's memory, reducing job runtime from 45 minutes to 30 seconds.
+
+## Key Takeaways
+
+- Eliminates cluster-wide data shuffle during join execution.
+- Default size threshold is **10 MB** (`spark.sql.autoBroadcastJoinThreshold`).
+- Only suitable when one table fits comfortably within executor JVM memory.
+- Specified explicitly in PySpark using `broadcast(df_small)`.
+
+## Real-World Example
+
+Joining an enterprise clickstream event table with a small country lookup table in PySpark:
+
+```python
+from pyspark.sql.functions import broadcast
+
+# Large event stream (100 GB)
+df_events = spark.read.parquet("s3://analytics-bucket/events/")
+
+# Small country code lookup table (2 MB)
+df_countries = spark.read.csv("s3://analytics-bucket/country_codes.csv")
+
+# Optimized Broadcast Join -> Zero Shuffle!
+df_enriched = df_events.join(
+    broadcast(df_countries),
+    df_events.country_code == df_countries.code,
+    "inner"
+)
+```
+
+## Interview Question
+
+**Q:** What happens if you force a Broadcast Join on a table that is larger than executor memory?
+
+**A:** If you force a Broadcast Join on a large DataFrame (e.g., using `broadcast(df_large)` when the table exceeds executor memory), the driver will attempt to collect and send the data to all worker nodes, causing driver or executor **OutOfMemory (OOM) errors** (`java.lang.OutOfMemoryError: Java heap space`).

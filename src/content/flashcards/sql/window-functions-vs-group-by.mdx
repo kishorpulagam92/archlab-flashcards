@@ -1,0 +1,47 @@
+---
+title: "Window Functions vs. GROUP BY"
+difficulty: "intermediate"
+tags: ["sql", "window functions", "group by", "analytics", "partition by"]
+definition: "SQL Window Functions compute values over a subset of rows without collapsing the result set into a single summary row, unlike GROUP BY which aggregates rows into a single output per group."
+---
+
+## Why It Matters
+
+In modern analytics engineering and data warehousing, engineers often need to compute rolling metrics, cumulative sums, or rank records (e.g., top 3 purchases per customer) while retaining full row-level details. Using Window Functions avoids complex self-joins and dramatically improves query performance.
+
+## Key Takeaways
+
+- `GROUP BY` collapses multiple rows into a single aggregated summary row.
+- Window Functions (`OVER (PARTITION BY ... ORDER BY ...)`) keep every original row in the output while appending calculated window metrics.
+- Functions like `ROW_NUMBER()`, `RANK()`, `DENSE_RANK()`, `LEAD()`, and `LAG()` are only available as window functions.
+- Windowing occurs late in query execution — after `WHERE`, `GROUP BY`, and `HAVING` clauses are evaluated.
+
+## Real-World Example
+
+Calculating customer purchase history with a running total and rank:
+
+```sql
+SELECT 
+  customer_id,
+  order_date,
+  amount,
+  SUM(amount) OVER (
+    PARTITION BY customer_id 
+    ORDER BY order_date
+  ) AS running_total,
+  DENSE_RANK() OVER (
+    PARTITION BY customer_id 
+    ORDER BY amount DESC
+  ) AS purchase_rank
+FROM orders;
+```
+
+## Interview Question
+
+**Q:** What is the difference between `RANK()`, `DENSE_RANK()`, and `ROW_NUMBER()`, and when would you use each?
+
+**A:** 
+- `ROW_NUMBER()` assigns a unique sequential integer (1, 2, 3, 4) to every row regardless of ties.
+- `RANK()` assigns identical ranks to tied values but skips subsequent rank numbers (e.g., 1, 2, 2, 4).
+- `DENSE_RANK()` assigns identical ranks to tied values without skipping rank numbers (e.g., 1, 2, 2, 3).
+Use `ROW_NUMBER()` for deduplication, `DENSE_RANK()` for top-N ranking where ties should be preserved without gaps, and `RANK()` for traditional leaderboard positions.

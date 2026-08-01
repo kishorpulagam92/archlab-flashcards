@@ -1,0 +1,32 @@
+---
+title: "Slowly Changing Dimensions (SCD Type 1 vs. Type 2 vs. Type 3)"
+difficulty: "intermediate"
+tags: ["data modeling", "scd", "scd type 1", "scd type 2", "kimball", "historical tracking"]
+definition: "Slowly Changing Dimensions (SCD) are strategies used in data warehousing to manage and track historical changes in dimension attributes (e.g. customer address updates) over time."
+---
+
+## Why It Matters
+
+When a customer moves from New York to California, updating their address in place breaks historical sales reports (past New York sales would incorrectly show as California sales). SCD techniques allow data engineers to control how historical attribute changes are preserved.
+
+## Key Takeaways
+
+- **SCD Type 0**: Fixed / Retain Original. Attributes never change (e.g., Original Registration Date).
+- **SCD Type 1**: Overwrite. Replaces old data with new data. No history is kept.
+- **SCD Type 2**: Add New Row. Creates a new record with `start_date`, `end_date`, and `is_current` flag. Preserves full historical context.
+- **SCD Type 3**: Add New Column. Stores previous value in a separate column (`previous_address`). Tracks limited history (typically 1 version back).
+
+## Real-World Example
+
+SCD Type 2 Schema for tracking customer location history:
+
+| customer_id | name | city | state | start_date | end_date | is_current |
+|---|---|---|---|---|---|---|
+| 101 | Alice | New York | NY | 2024-01-01 | 2025-06-30 | false |
+| 101 | Alice | Austin | TX | 2025-07-01 | 9999-12-31 | true |
+
+## Interview Question
+
+**Q:** How do you handle surrogate keys vs natural keys when implementing SCD Type 2?
+
+**A:** Natural keys (or business keys, like `customer_id = 101`) remain constant across multiple historical versions of a record. Because multiple rows exist for the same natural key in SCD Type 2, a **Surrogate Key** (e.g., an auto-incrementing integer or UUID like `customer_sk`) must be assigned as the unique primary key for each row. Fact tables must store the Surrogate Key to join with the exact historical dimension record active at the time the transaction took place.

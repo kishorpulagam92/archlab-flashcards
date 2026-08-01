@@ -1,0 +1,37 @@
+---
+title: "Kafka Architecture: Topics, Partitions, and Offsets"
+difficulty: "beginner"
+tags: ["kafka", "event streaming", "topics", "partitions", "offsets", "distributed systems"]
+definition: "Apache Kafka is a distributed event streaming platform where events are published to Topics, which are split into ordered immutable Partitions, where each message receives a unique sequential ID called an Offset."
+---
+
+## Why It Matters
+
+Kafka is the backbone of real-time event-driven architectures. Understanding partitions is key to scaling: partitions allow Kafka to scale horizontally across multiple brokers and enable parallel consumption by consumer instances.
+
+## Key Takeaways
+
+- **Topic**: A logical stream or category to which messages are published (e.g., `user_clicks`, `payment_events`).
+- **Partition**: A physical log file within a topic. Messages in a partition are strictly ordered by arrival.
+- **Offset**: A unique 64-bit integer assigned to every message within a partition, acting as its logical address.
+- **Message Key**: Determines which partition a message is assigned to via a hash function (`hash(key) % num_partitions`), guaranteeing ordering for messages sharing the same key.
+
+## Real-World Example
+
+Ordering guarantee for bank account transactions using message keys:
+
+```
+Producer ---> Sends event with key="account_8941"
+              │
+              ▼
+    [ Kafka Topic: transactions ]
+    ├── Partition 0: (account_102 events...)
+    ├── Partition 1: (account_8941 events in strict order: Deposit -> Transfer -> Withdrawal)
+    └── Partition 2: (account_504 events...)
+```
+
+## Interview Question
+
+**Q:** How does Kafka guarantee message ordering, and what happens if you don't supply a message key?
+
+**A:** Kafka **only guarantees message ordering within a single partition**, not across an entire topic. If a message key is supplied, Kafka hashes the key to consistently route all messages with that key to the same partition, preserving strict chronological ordering. If no key is provided, Kafka distributes messages across partitions in a round-robin or sticky partitioning pattern for load balancing, meaning global ordering across partitions is not preserved.

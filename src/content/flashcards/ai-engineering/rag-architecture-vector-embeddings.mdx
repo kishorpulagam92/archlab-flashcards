@@ -1,0 +1,46 @@
+---
+title: "RAG Architecture & Vector Embeddings"
+difficulty: "intermediate"
+tags: ["ai engineering", "rag", "vector embeddings", "llm", "vector database", "genai"]
+definition: "Retrieval-Augmentation Generation (RAG) is an architectural pattern that connects Large Language Models (LLMs) to external knowledge bases using vector embeddings to provide accurate, up-to-date responses with domain attribution."
+---
+
+## Why It Matters
+
+LLMs suffer from hallucinations, static training cutoffs, and lack of access to private enterprise data. RAG eliminates retraining/fine-tuning costs by fetching relevant documents from a vector store at query time and injecting them directly into the LLM's prompt context window.
+
+## Key Takeaways
+
+- **Vector Embedding**: Dense numerical representation of text (e.g. 1536-dimensional array) capturing semantic meaning.
+- **Vector Database**: Optimized store (Pinecone, Qdrant, Milvus, pgvector) for similarity search over high-dimensional vectors.
+- **RAG Pipeline**: Document Chunking -> Embedding Generation -> Vector Storage -> Similarity Search -> Prompt Augmentation -> LLM Generation.
+- Reduces hallucinations and enables strict access control by filtering vectors before sending context to the model.
+
+## Real-World Example
+
+RAG workflow for querying internal engineering docs:
+
+```
+[ User Query: "How do we handle Spark retry logic?" ]
+                      │
+                      ▼
+        [ Embedding Model (text-embedding-3-small) ]
+                      │ (Converts query to 1536d vector)
+                      ▼
+        [ Vector DB (pgvector / Qdrant) ]
+                      │ (Cosine Similarity Search)
+                      ▼
+        [ Retreived Top-3 Document Chunks ]
+                      │
+                      ▼
+        [ Augmented Prompt -> LLM (Gemini / GPT-4) ] -> "In our Spark setup..."
+```
+
+## Interview Question
+
+**Q:** What are the key strategies to optimize RAG retrieval quality when answer precision is low?
+
+**A:** 
+1. **Chunking Strategy**: Adjust chunk size and overlap (e.g. semantic chunking instead of fixed-character splitting).
+2. **Hybrid Search**: Combine dense vector similarity search (semantic context) with sparse keyword search (BM25) to catch specific technical terms or IDs.
+3. **Re-ranking**: Pass initial top-N retrieved chunks through a Cross-Encoder Re-ranker (e.g., Cohere Rerank) to filter and re-order the most relevant chunks before building the final LLM prompt.

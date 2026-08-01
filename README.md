@@ -1,36 +1,99 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ArchLab Flashcards
 
-## Getting Started
+> Master Data Engineering & AI Concepts Through Visual Flashcards
 
-First, run the development server:
+ArchLab Flashcards is an open-source educational platform that helps engineers learn, revise, and master Data Engineering, Data Architecture, Analytics Engineering, and AI concepts through concise, visual, and practical flashcards.
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- Node.js 20+
+- npm 10+
+
+### Installation
+
+```bash
+cd archlab-flashcards
+npm install
+```
+
+### Development
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Build
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run build
+```
 
-## Learn More
+The static export will be generated in the `out/` directory.
 
-To learn more about Next.js, take a look at the following resources:
+## 📁 Project Structure
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```
+src/
+├── app/                    # Next.js App Router (pages & layouts)
+├── components/
+│   ├── ui/                 # Reusable UI atoms (Button, Badge, Card, etc.)
+│   ├── layout/             # Layout components (Header, Footer, etc.)
+│   ├── flashcard/          # Flashcard-specific components
+│   └── home/               # Home page section components
+├── content/
+│   └── flashcards/         # MDX flashcard content (organized by category)
+├── config/                 # App configuration (site, navigation, categories)
+├── hooks/                  # Custom React hooks
+├── lib/                    # Utilities (content loader, search, helpers)
+└── types/                  # TypeScript type definitions
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 🛠 Tech Stack
 
-## Deploy on Vercel
+- **Framework:** Next.js (App Router)
+- **Language:** TypeScript
+- **Styling:** Tailwind CSS v4
+- **Content:** MDX with frontmatter
+- **Icons:** Lucide React
+- **Deployment:** Static export (Vercel / GitHub Pages)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## 📚 Adding Flashcards
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Create a new `.mdx` file in `src/content/flashcards/[category]/`:
+
+```mdx
+---
+title: "Your Flashcard Title"
+difficulty: "beginner"
+tags: ["tag1", "tag2"]
+definition: "A clear, concise definition."
+---
+
+## Why It Matters
+
+Explain the real-world relevance.
+
+## Key Takeaways
+
+- Takeaway 1
+- Takeaway 2
+- Takeaway 3
+
+## Interview Question
+
+**Q:** A relevant interview question?
+
+**A:** A model answer.
+```
+
+## 🤝 Contributing
+
+We welcome contributions! See [PRODUCT_VISION.md](../PRODUCT_VISION.md) for the full product vision and contribution guidelines.
+
+## 📜 License
+
+MIT License

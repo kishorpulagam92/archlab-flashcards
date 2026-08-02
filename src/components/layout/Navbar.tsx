@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { Search, Menu, Layers } from "lucide-react"
+import { Search, Menu, GraduationCap } from "lucide-react"
 import { Container } from "./Container"
 import { ThemeToggle } from "@/components/ui/ThemeToggle"
 import { Button } from "@/components/ui/Button"
@@ -44,15 +44,15 @@ export function Navbar() {
             <Link 
               href="/" 
               className="flex items-center gap-2.5 group outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-lg"
-              aria-label="ArchLab Flashcards Home"
+              aria-label="ArchLab Learn Home"
             >
-              {/* Minimal Logo Icon */}
-              <div className="w-9 h-9 rounded-lg bg-accent/15 border border-accent/30 flex items-center justify-center text-accent group-hover:scale-105 group-hover:bg-accent group-hover:text-background transition-all duration-200">
-                <Layers className="w-5 h-5" aria-hidden="true" />
+              {/* Product Logo Icon */}
+              <div className="w-9 h-9 rounded-xl bg-accent/15 border border-accent/30 flex items-center justify-center text-accent group-hover:scale-105 group-hover:bg-accent group-hover:text-background transition-all duration-200 shadow-sm">
+                <GraduationCap className="w-5 h-5" aria-hidden="true" />
               </div>
-              <span className="font-bold text-lg tracking-tight">
+              <span className="font-extrabold text-lg tracking-tight">
                 <span className="text-accent">ArchLab</span>
-                <span className="text-foreground ml-1">Flashcards</span>
+                <span className="text-foreground ml-1.5 font-bold">Learn</span>
               </span>
             </Link>
 
@@ -65,32 +65,40 @@ export function Navbar() {
                     key={item.href}
                     href={item.href}
                     className={cn(
-                      "px-3 py-2 text-sm font-medium rounded-md transition-colors",
+                      "px-3 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-1.5",
                       isActive
                         ? "text-accent bg-accent/10 font-semibold"
                         : "text-muted-foreground hover:text-foreground hover:bg-surface-1"
                     )}
                     aria-current={isActive ? "page" : undefined}
                   >
-                    {item.title}
+                    <span>{item.title}</span>
+                    {item.badge && (
+                      <span className="px-1.5 py-0.2 text-[10px] font-mono font-bold rounded bg-accent/20 text-accent uppercase">
+                        {item.badge}
+                      </span>
+                    )}
                   </Link>
                 )
               })}
             </nav>
           </div>
 
-          {/* Right Action Controls: Search Icon, Theme Toggle, Mobile Drawer Button */}
+          {/* Right Action Controls: Search Button, Theme Toggle, Mobile Drawer */}
           <div className="flex items-center gap-2">
-            {/* Quick Search Button with ⌘K Tooltip */}
             <Link href="/search">
               <Button
                 variant="ghost"
                 size="sm"
-                className="w-10 h-10 px-0 text-muted-foreground hover:text-foreground"
-                aria-label="Search flashcards (Press ⌘K)"
-                title="Search flashcards (⌘K)"
+                className="h-9 px-3 gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground bg-surface-1 border border-border"
+                aria-label="Search learning paths and lessons (Press ⌘K)"
+                title="Search learning paths (⌘K)"
               >
-                <Search className="h-5 w-5" aria-hidden="true" />
+                <Search className="h-4 w-4 text-accent" aria-hidden="true" />
+                <span className="hidden sm:inline">Search</span>
+                <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-surface-2 rounded border border-border text-faint">
+                  ⌘K
+                </kbd>
               </Button>
             </Link>
 
@@ -101,7 +109,7 @@ export function Navbar() {
             <Button
               variant="ghost"
               size="sm"
-              className="lg:hidden w-10 h-10 px-0 text-muted-foreground hover:text-foreground"
+              className="lg:hidden w-9 h-9 px-0 text-muted-foreground hover:text-foreground"
               onClick={() => setIsMobileNavOpen(true)}
               aria-label="Open mobile navigation menu"
               aria-expanded={isMobileNavOpen}

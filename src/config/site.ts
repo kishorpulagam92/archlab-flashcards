@@ -1,32 +1,36 @@
 /**
- * Global site configuration.
- * Single source of truth for site metadata used across layouts, SEO, and components.
+ * Global site configuration for ArchLab Learn.
+ * Single source of truth for platform branding, navigation, and SEO metadata.
  */
 export const siteConfig = {
-  name: 'ArchLab Flashcards',
+  name: 'ArchLab Learn',
   shortName: 'ArchLab',
+  tagline: 'Master Enterprise Data Engineering & AI Through Structured Learning Paths.',
   description:
-    'Master Data Engineering, Data Architecture, Analytics Engineering, and AI concepts through concise, visual, and interactive flashcards.',
+    'Structured learning paths, enterprise architecture blueprints, production-ready examples, and interview preparation for modern data engineers.',
   url: 'https://archlab.dev',
   ogImage: '/images/og-default.png',
-  creator: 'ArchLab',
+  creator: 'ArchLab Engineering Team',
   keywords: [
     'data engineering',
+    'enterprise data engineering',
     'data architecture',
-    'analytics engineering',
-    'AI engineering',
-    'flashcards',
-    'learning',
-    'interview prep',
+    'learning path',
     'Apache Spark',
-    'SQL',
-    'Databricks',
-    'Snowflake',
+    'SQL for data engineers',
+    'Databricks Academy',
+    'Delta Lake',
     'Kafka',
-    'data modeling',
+    'Snowflake',
+    'Microsoft Fabric',
+    'BigQuery',
+    'AI engineering',
+    'RAG',
+    'LLMs',
+    'interview preparation',
   ],
   links: {
-    github: 'https://github.com/archlab/flashcards',
+    github: 'https://github.com/kishorpulagam92/archlab-flashcards',
   },
 } as const;
 

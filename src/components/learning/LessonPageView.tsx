@@ -6,6 +6,7 @@ import { Breadcrumbs } from './Breadcrumbs';
 import { ProgressSidebar } from './ProgressSidebar';
 import { LessonNavigation } from './LessonNavigation';
 import { LessonHero } from './LessonHero';
+import { TableOfContents } from './TableOfContents';
 import { FlashcardViewer } from '@/components/flashcard/FlashcardViewer';
 import { LearningPath, LearningModule, LearningLesson } from '@/types/learningPath';
 import { Flashcard } from '@/types';
@@ -61,6 +62,22 @@ export function LessonPageView({
   const moduleUrl = `${siteConfig.url}/${learningPath.technologySlug}/${module.slug}`;
   const techUrl = `${siteConfig.url}/${learningPath.technologySlug}`;
 
+  // Table of Contents Section Items
+  const tocItems = [
+    { id: 'problem-statement', label: '1. Business Problem' },
+    { id: 'core-concept', label: '2. Core Concept' },
+    { id: 'diagram', label: '3. Architecture Blueprint' },
+    { id: 'execution-flow', label: '4. Execution Flow' },
+    { id: 'enterprise-example', label: '5. Enterprise Example' },
+    { id: 'production-sql', label: '6. Production SQL' },
+    { id: 'performance', label: '7. Performance' },
+    { id: 'best-practices', label: '8. Best Practices' },
+    { id: 'common-mistakes', label: '9. Mistakes' },
+    { id: 'senior-notes', label: '10. Senior Notes' },
+    { id: 'interview-qa', label: '11. Interview Q&A' },
+    { id: 'summary', label: '12. Summary' },
+  ];
+
   // 1. Breadcrumb JSON-LD Schema
   const breadcrumbSchema = {
     '@context': 'https://schema.org',
@@ -75,18 +92,24 @@ export function LessonPageView({
       {
         '@type': 'ListItem',
         position: 2,
-        name: learningPath.technologyName,
+        name: 'Learn',
         item: techUrl,
       },
       {
         '@type': 'ListItem',
         position: 3,
+        name: learningPath.technologyName,
+        item: techUrl,
+      },
+      {
+        '@type': 'ListItem',
+        position: 4,
         name: `Module ${module.number}: ${module.title}`,
         item: moduleUrl,
       },
       {
         '@type': 'ListItem',
-        position: 4,
+        position: 5,
         name: lesson.title,
         item: lessonUrl,
       },
@@ -150,7 +173,7 @@ export function LessonPageView({
       />
 
       <div className="flex flex-col lg:flex-row gap-8 items-start">
-        {/* Left Progress Sidebar */}
+        {/* Left Persistent Course Progress Sidebar */}
         <ProgressSidebar
           learningPath={learningPath}
           currentModuleSlug={module.slug}
@@ -158,11 +181,12 @@ export function LessonPageView({
           completedLessons={completedLessons}
         />
 
-        {/* Main Content Area */}
+        {/* Center Main Content Area */}
         <main className="flex-1 w-full min-w-0 space-y-8">
           {/* Breadcrumbs */}
           <Breadcrumbs
             items={[
+              { label: 'Learn', href: `/${learningPath.technologySlug}` },
               { label: learningPath.technologyName, href: `/${learningPath.technologySlug}` },
               { label: `Module ${module.number}: ${module.title}`, href: `/${learningPath.technologySlug}/${module.slug}` },
               { label: lesson.title },
@@ -175,6 +199,9 @@ export function LessonPageView({
             lesson={lesson}
             cardData={cardData}
           />
+
+          {/* Mobile Collapsible TOC */}
+          <TableOfContents items={tocItems} />
 
           {/* Lesson Content Viewer */}
           <FlashcardViewer
@@ -193,6 +220,9 @@ export function LessonPageView({
             onToggleComplete={handleToggleComplete}
           />
         </main>
+
+        {/* Right Desktop Sticky Table of Contents (TOC) */}
+        <TableOfContents items={tocItems} />
       </div>
     </Container>
   );

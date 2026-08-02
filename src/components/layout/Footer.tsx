@@ -1,6 +1,6 @@
 import * as React from "react";
 import Link from "next/link";
-import { Layers } from "lucide-react";
+import { GraduationCap } from "lucide-react";
 import { Container } from "./Container";
 import { footerNav } from "@/config/navigation";
 import { siteConfig } from "@/config/site";
@@ -25,47 +25,51 @@ export function Footer() {
             <Link 
               href="/" 
               className="flex items-center gap-2.5 group outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-lg"
-              aria-label="ArchLab Flashcards Home"
+              aria-label="ArchLab Learn Home"
             >
-              <div className="w-8 h-8 rounded-lg bg-accent/15 border border-accent/30 flex items-center justify-center text-accent group-hover:scale-105 transition-transform">
-                <Layers className="w-4 h-4" aria-hidden="true" />
+              <div className="w-8 h-8 rounded-xl bg-accent/15 border border-accent/30 flex items-center justify-center text-accent group-hover:scale-105 transition-transform shadow-sm">
+                <GraduationCap className="w-4.5 h-4.5" aria-hidden="true" />
               </div>
-              <span className="font-bold text-base text-foreground tracking-tight">
-                <span className="text-accent">ArchLab</span> Flashcards
+              <span className="font-extrabold text-base text-foreground tracking-tight">
+                <span className="text-accent">ArchLab</span> Learn
               </span>
             </Link>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              Open-source learning platform for Data Engineers, Data Architects, Analytics Engineers, and AI Engineers.
+              Open-source learning platform for Enterprise Data Engineers, Analytics Engineers, Data Architects, and AI Engineers.
             </p>
           </div>
 
           {/* Navigation Links */}
           <nav className="flex flex-wrap items-center gap-x-6 gap-y-3" aria-label="Footer Navigation">
-            {footerNav.map((item: { title: string; href: string }) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="text-xs sm:text-sm text-muted-foreground hover:text-foreground transition-colors py-2"
-              >
-                {item.title}
-              </Link>
+            {footerNav.map((item: { title: string; href: string; external?: boolean }) => (
+              item.external ? (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-foreground hover:text-accent transition-colors py-2 px-3 rounded-lg bg-surface-1 border border-border"
+                  aria-label="View ArchLab GitHub repository"
+                >
+                  <GithubIcon className="w-4 h-4" aria-hidden="true" />
+                  <span>GitHub</span>
+                </a>
+              ) : (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className="text-xs sm:text-sm text-muted-foreground hover:text-foreground transition-colors py-2"
+                >
+                  {item.title}
+                </Link>
+              )
             ))}
-            <a
-              href={siteConfig.links.github}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-foreground hover:text-accent transition-colors py-2 px-3 rounded-lg bg-surface-1 border border-border"
-              aria-label="View ArchLab Flashcards GitHub repository"
-            >
-              <GithubIcon className="w-4 h-4" aria-hidden="true" />
-              <span>GitHub</span>
-            </a>
           </nav>
         </div>
 
-        {/* Copyright Notice */}
+        {/* Copyright & License Notice */}
         <div className="pt-6 border-t border-border/40 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-faint">
-          <p>© {new Date().getFullYear()} ArchLab Flashcards. Open-source educational resource.</p>
+          <p>© {new Date().getFullYear()} ArchLab Learn. 100% Free &amp; Open Source (CC BY-SA 4.0).</p>
           <p>Built with Next.js, TypeScript, and Tailwind CSS.</p>
         </div>
       </Container>

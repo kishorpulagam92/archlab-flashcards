@@ -5,7 +5,7 @@ export function StatsBar() {
   const stats = [
     {
       label: "Lessons",
-      value: "58+",
+      value: "55+",
       description: "Structured Data Engineering Lessons",
       icon: BookOpen,
     },
@@ -16,15 +16,15 @@ export function StatsBar() {
       icon: Layers,
     },
     {
-      label: "Hours of Learning",
-      value: "23+",
+      label: "Learning Hours",
+      value: "18+",
       description: "Deep Technical Content",
       icon: Clock,
     },
     {
-      label: "Free & Open Source",
+      label: "Open Source",
       value: "100%",
-      description: "Community Driven & Open Access",
+      description: "Community Driven & Free Access",
       icon: Sparkles,
     },
   ];

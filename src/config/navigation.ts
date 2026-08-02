@@ -1,6 +1,6 @@
 /**
- * Navigation configuration.
- * Defines header and footer navigation links.
+ * Navigation configuration for ArchLab Learn.
+ * Defines primary header and footer navigation links.
  */
 
 export interface NavItem {
@@ -8,44 +8,64 @@ export interface NavItem {
   href: string;
   description?: string;
   external?: boolean;
+  badge?: string;
 }
 
 export const mainNav: NavItem[] = [
   {
-    title: 'Home',
-    href: '/',
-  },
-  {
-    title: 'SQL Course',
+    title: 'Learn',
     href: '/sql',
-    description: 'Structured 10-module SQL Learning Path for Data Engineers',
+    description: 'Explore structured learning paths in SQL, Spark, Databricks, and Cloud Data Engineering.',
   },
   {
-    title: 'Browse Lessons',
-    href: '/browse',
-    description: 'Browse all data engineering and AI flashcards & lessons',
+    title: 'Architecture Blueprints',
+    href: '/blueprints',
+    description: 'Visual system topologies, query execution pipelines, and data flow architecture.',
   },
   {
-    title: 'Categories',
-    href: '/categories',
-    description: 'Explore flashcards organized by technical domain',
+    title: 'Interview Prep',
+    href: '/interview-prep',
+    description: 'Tiered technical interview questions with deep architectural answers.',
+  },
+  {
+    title: 'Articles',
+    href: '/articles',
+    description: 'Engineering articles, production incident breakdowns, and optimization patterns.',
+  },
+  {
+    title: 'Labs',
+    href: '/labs',
+    badge: 'Soon',
+    description: 'Interactive hands-on SQL & distributed data engineering lab environments.',
   },
   {
     title: 'About',
     href: '/about',
-    description: 'Learn about the ArchLab mission and learning philosophy',
+    description: 'Learn about the ArchLab mission, team, and platform roadmap.',
   },
   {
     title: 'Contribute',
     href: '/contribute',
-    description: 'Contribute new flashcards and join the open source community',
+    description: 'Contribution guidelines, authoring standards, and quality checklists.',
   },
 ];
 
 export const footerNav: NavItem[] = [
   {
+    title: 'Learning Paths',
+    href: '/sql',
+  },
+  {
+    title: 'Architecture Blueprints',
+    href: '/blueprints',
+  },
+  {
+    title: 'Articles',
+    href: '/articles',
+  },
+  {
     title: 'Roadmap',
-    href: '/roadmap',
+    href: '/about#roadmap',
   },
   {
     title: 'GitHub',
@@ -61,7 +81,7 @@ export const footerNav: NavItem[] = [
     href: '/about',
   },
   {
-    title: 'Contact',
-    href: '/contact',
+    title: 'License',
+    href: '/about#license',
   },
 ];

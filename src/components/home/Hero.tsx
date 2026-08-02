@@ -33,7 +33,7 @@ export function Hero() {
 
         {/* Exact Subheadline Requested */}
         <p className="text-lg sm:text-xl md:text-2xl text-muted-foreground max-w-3xl mx-auto mb-10 animate-slide-up balance-text font-normal leading-relaxed">
-          Structured learning paths, architecture blueprints, interview preparation, and practical enterprise examples — all in one place.
+          Structured learning paths, enterprise architecture blueprints, production-ready examples, and interview preparation for modern data engineers.
         </p>
 
         {/* Action Buttons & Quick Search */}
@@ -50,7 +50,7 @@ export function Hero() {
           <Link href="/sql" className="w-full sm:w-auto">
             <Button variant="outline" size="lg" className="w-full sm:w-auto px-6 gap-2 font-semibold text-base border-border hover:border-accent/40 bg-surface-1">
               <Layers className="w-4 h-4 text-accent" />
-              <span>Explore SQL Learning Path</span>
+              <span>Browse Learning Paths</span>
             </Button>
           </Link>
         </div>

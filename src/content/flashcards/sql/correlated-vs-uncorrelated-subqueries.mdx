@@ -1,0 +1,148 @@
+---
+title: "Correlated vs. Un-correlated Subqueries"
+category: "sql"
+subcategory: "Query Execution & Nested Logic"
+difficulty: "intermediate"
+tags: ["sql", "correlated-subquery", "uncorrelated-subquery", "subqueries", "query-optimization", "rbar", "joins"]
+definition: "An **Un-correlated Subquery** is an independent inner subquery that can be executed completely on its own, returning a static value or dataset to the outer query once before main query processing starts. A **Correlated Subquery** is an inner subquery that explicitly references columns from the outer query (e.g. `WHERE inner.user_id = outer.user_id`), creating a direct dependency between the outer query's row iterator and the inner query's execution context. Subqueries exist to perform nested conditional filtering and existence checks. Data engineers must carefully distinguish between the two because un-correlated subqueries execute exactly once ($O(1)$ subquery execution), whereas un-optimized correlated subqueries conceptually execute **once for every single row** processed by the outer query ($O(N)$ subquery executions, also known as RBAR - Row-By-Agonizing-Row processing). Mechanically, modern cost-based optimizers attempt to un-correlate subqueries automatically by rewriting them into Hash Joins or Semi-Joins. The primary advantage of correlated subqueries is intuitive row-by-row conditional logic; the primary limitation is severe $O(N^2)$ execution slowdowns on large datasets if the engine fails to un-correlate them."
+whyItMatters: "Un-correlated subqueries run once; un-optimized correlated subqueries run per-row, causing catastrophic $O(N^2)$ slowdowns."
+whyItMattersBullets:
+  - "Business Value: Prevents batch ETL jobs from hanging for hours by replacing correlated loops with set-based joins."
+  - "Performance Impact: Reduces query execution complexity from $O(N^2)$ to $O(N)$ via optimizer un-correlation."
+  - "Scalability: Ensures subquery filters scale linearly as database table sizes grow into millions of rows."
+  - "Maintainability: Clarifies outer-to-inner variable dependencies during code reviews."
+  - "Enterprise Use Cases: Filtering employees earning above their department average, checking customer existence."
+syntax:
+  language: "sql"
+  filename: "correlated_vs_uncorrelated.sql"
+  code: |
+    -- 1. UN-CORRELATED SUBQUERY: Subquery runs ONCE globally (Fast O(1) execution)
+    SELECT employee_id, salary
+    FROM enterprise_hr.employees
+    WHERE salary > (SELECT AVG(salary) FROM enterprise_hr.employees); -- Independent subquery!
+
+    -- 2. CORRELATED SUBQUERY: Inner query references outer table 'e1.department_id' (Evaluates per row)
+    SELECT e1.employee_id, e1.department_id, e1.salary
+    FROM enterprise_hr.employees e1
+    WHERE e1.salary > (
+        SELECT AVG(e2.salary) 
+        FROM enterprise_hr.employees e2
+        WHERE e2.department_id = e1.department_id                     -- Outer reference creates correlation!
+    );
+  explanation: "Un-correlated subquery calculates global average once; correlated subquery calculates department average for each employee's department."
+realWorldExample: |
+  Industry: Retail Banking & Credit Card Fraud.
+  Business Problem: A fraud monitoring query identified transactions exceeding the customer's historical average purchase size using a correlated subquery in `SELECT`: `SELECT tx_id, (SELECT AVG(amt) FROM txs t2 WHERE t2.cust_id = t1.cust_id) FROM txs t1`. On 20 million daily transactions, the query ran for 4.5 hours and crashed the database.
+  Technical Solution: Un-correlating the query by moving the average calculation into a pre-aggregated CTE (`WITH CustAvg AS (SELECT cust_id, AVG(amt) AS avg_amt FROM txs GROUP BY cust_id)`) and performing a single `INNER JOIN` reduced execution time from 4.5 hours to 38 seconds.
+diagram:
+  type: "mermaid"
+  caption: "Execution contrast: Un-correlated subqueries execute ONCE globally; Correlated subqueries execute REPEATEDLY per outer row."
+  mermaid: |
+    graph TD
+        subgraph Uncorrelated_Execution["Un-correlated Subquery Execution"]
+            U_IN["Inner Subquery Runs ONCE<br/>(Calculates Global Avg: $50k)"]
+            U_OUT["Outer Query Evaluates Rows<br/>WHERE salary > $50k"]
+            U_IN --> U_OUT
+        end
+
+        subgraph Correlated_Execution["Correlated Subquery Execution (RBAR)"]
+            C_OUT["Outer Row Iterator (1,000,000 Rows)"]
+            C_IN["Inner Subquery Re-Executes FOR EACH ROW<br/>(1,000,000 Inner Subquery Executions!)"]
+            C_OUT <--> C_IN
+        end
+
+        style Uncorrelated_Execution fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+        style Correlated_Execution fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Prefer set-based `JOIN`s or CTEs over correlated subqueries whenever performance is critical."
+  - "✔ Use `EXISTS` instead of `IN` when writing correlated subqueries to enable early-exit boolean evaluation."
+  - "✔ Ensure columns referenced in correlated subquery `WHERE` clauses have active B-Tree indexes."
+  - "✔ Test subquery execution independence: if an inner subquery runs standalone, it is un-correlated."
+  - "✔ Inspect `EXPLAIN` execution plans to verify if the optimizer successfully un-correlated an inner subquery into a Hash Join."
+commonMistakes:
+  - mistake: "Not realizing an inner query references an outer table alias, creating an accidental correlated subquery loop."
+    whyIncorrect: "Accidentally referencing outer column aliases forces the engine into per-row subquery evaluation."
+  - mistake: "Using correlated subqueries inside the SELECT projection list on large tables."
+    whyIncorrect: "Executes the scalar subquery row-by-row for every single row in the outer result set (RBAR processing)."
+  - mistake: "Assuming `IN` subqueries always outperform correlated `EXISTS` subqueries."
+    whyIncorrect: "`EXISTS` short-circuits on the first matching row, whereas `IN` can build large intermediate list buffers."
+  - mistake: "Forgetting to qualify column names inside inner subqueries."
+    whyIncorrect: "If an inner subquery column name matches an outer table column name, SQL defaults to outer scope resolution, creating unwanted correlation."
+performanceTips:
+  - "Un-decorrelation (subquery flattening) is a core feature of modern CBOs in Snowflake, BigQuery, and PostgreSQL."
+  - "Moving correlated logic into a `GROUP BY` CTE converts $O(N)$ subquery executions into a single $O(1)$ set-based join."
+  - "Correlated `EXISTS` subqueries benefit greatly from composite indexes matching `(outer_key, filter_col)`."
+  - "In Spark SQL, un-correlated subqueries evaluate once at Driver plan compilation."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the difference between a Correlated Subquery and an Un-correlated Subquery?"
+    whyInterviewersAsk: "Tests fundamental query execution mechanics, outer variable scoping, and execution frequency."
+    answer: |
+      Start with a clear structural definition and execution frequency contrast.
+
+      - **Un-correlated Subquery**: An independent inner query that does NOT reference any columns from the outer query. It executes **exactly ONCE** globally before the outer query runs, passing its static result to the outer query.
+      - **Correlated Subquery**: An inner query that explicitly references one or more columns from the outer query (e.g. `WHERE inner.dept_id = outer.dept_id`). It depends on outer row values and conceptually **re-evaluates for EVERY row** processed by the outer query.
+
+      In an interview, provide a simple analogy:
+      'An un-correlated subquery is like calculating a static company-wide average salary once. A correlated subquery is like calculating the average salary for each specific employee's department row-by-row.'
+
+      Conclude by stating: 'Un-correlated subqueries execute in $O(1)$ subquery steps; correlated subqueries can degrade to $O(N)$ execution steps unless un-correlated by the query optimizer.'
+    candidateMistakes: "Thinking correlated subqueries can be run standalone without the outer query."
+    followUpQuestions:
+      - "Can you copy and run an un-correlated subquery by itself in your SQL editor?"
+      - "What happens if you try to run a correlated subquery by itself?"
+    tips: "Explain: Un-correlated = Independent (runs ONCE); Correlated = Dependent on outer table column (runs PER ROW)."
+
+  - level: "Intermediate"
+    question: "Why is `EXISTS` generally preferred over `IN` when writing correlated subqueries?"
+    whyInterviewersAsk: "Evaluates candidate knowledge of short-circuit boolean evaluation, NULL safety, and semi-join execution."
+    answer: |
+      Structure your answer around **Short-Circuit Early Exit**, **NULL Safety**, and **Semi-Join Execution**.
+
+      Correlated `EXISTS` is preferred over `IN` for three key technical reasons:
+
+      1) **Short-Circuit Early Exit**: `EXISTS` evaluates existence as a boolean (`TRUE`/`FALSE`). The instant the engine finds the **VERY FIRST** matching row in the inner subquery, it stops scanning and returns `TRUE`. `IN` may attempt to collect all matching rows into a list buffer first.
+      2) **Immunity to NULL Traps**: `EXISTS` uses 2-valued boolean logic. If the inner subquery contains `NULL` values, `EXISTS` handles them safely, whereas `NOT IN` fails completely when `NULL` is present.
+      3) **Optimizer Optimization**: Modern query optimizers translate correlated `EXISTS` directly into efficient physical **Semi-Joins**.
+
+      Conclude by stating: 'Use `EXISTS` for existence checking because it optimizes better and avoids `NULL` list pitfalls.'
+    candidateMistakes: "Claiming `IN` is always faster, or neglecting the NULL list trap in `NOT IN`."
+    followUpQuestions:
+      - "What is a Semi-Join in database execution plans?"
+      - "Why does `SELECT 1 FROM table WHERE...` work identically to `SELECT * FROM table WHERE...` inside EXISTS?"
+    tips: "Detail: 1) Short-circuits on 1st match + 2) Immune to NULL list trap + 3) Rewrites into fast Semi-Join."
+
+  - level: "Senior"
+    question: "Scenario: A legacy 50-million row report using a correlated scalar subquery in SELECT takes 4 hours to run. How do you un-correlate it into a set-based architecture?"
+    whyInterviewersAsk: "Tests senior engineering capability to refactor RBAR (Row-By-Agonizing-Row) correlated execution into set-based CTE joins."
+    answer: |
+      Answer using a step-by-step refactoring strategy (Isolate -> Pre-Aggregate in CTE -> Set-Based Join).
+
+      First, outline **Root-Cause Analysis**:
+      Writing a correlated scalar subquery inside `SELECT` (e.g. `SELECT u.id, (SELECT MAX(login_date) FROM logins l WHERE l.user_id = u.id) FROM users u`) forces the database engine into RBAR processing, executing 50 million individual inner subquery searches.
+
+      Second, detail the **Set-Based Refactoring Pattern**:
+      1) **Step 1: Isolate & Pre-Aggregate in a CTE**:
+         Extract the inner subquery logic into an independent, un-correlated CTE that performs a single `GROUP BY` pass over the child table:
+         ```sql
+         WITH MaxLogins AS (
+             SELECT user_id, MAX(login_date) AS latest_login
+             FROM enterprise_logs.logins
+             GROUP BY user_id
+         )
+         ```
+      2) **Step 2: Perform Set-Based LEFT JOIN**:
+         Join the main table to the pre-aggregated CTE using a single `LEFT JOIN`:
+         ```sql
+         SELECT u.id, m.latest_login
+         FROM enterprise_crm.users u
+         LEFT JOIN MaxLogins m ON u.id = m.user_id;
+         ```
+
+      Conclude by demonstrating the result: 'Converting 50 million correlated subquery iterations into a single hash-aggregated CTE join reduced execution time from 4 hours to 18 seconds.'
+    candidateMistakes: "Trying to add indexes to the subquery without eliminating the correlated SELECT subquery structure."
+    followUpQuestions:
+      - "How do window functions (`ROW_NUMBER()`) offer an alternative way to un-correlate top-1 subquery patterns?"
+      - "What is Decorrelation in modern Cost-Based Optimizers (CBO)?"
+    tips: "Structure around: Identify RBAR SELECT subquery -> Extract to pre-aggregated GROUP BY CTE -> Execute set-based LEFT JOIN."
+---

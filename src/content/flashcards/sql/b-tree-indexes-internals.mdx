@@ -1,0 +1,159 @@
+---
+title: "B-Tree Indexing Internals: B-Tree vs. Hash Indexes & SARGability"
+category: "sql"
+subcategory: "Indexing, Storage, & Performance"
+difficulty: "intermediate"
+tags: ["sql", "b-tree-indexes", "hash-indexes", "sargability", "index-scan", "index-seek", "performance-tuning"]
+definition: "B-Tree (Balanced Tree) Indexes are self-balancing search tree data structures that organize database table keys in a sorted multi-level hierarchy, enabling sub-millisecond point lookups (`Index Seek`) and ordered range scans (`Index Range Scan`) in $O(log N)$ logarithmic time. At the physical layer, a B-Tree consists of a **Root Node**, **Intermediate Nodes**, and **Leaf Nodes** stored on 8 KB or 16 KB disk storage pages. Leaf nodes contain ordered key values along with physical row pointers (`CTID` in PostgreSQL or Primary Key in clustered tables) and are linked horizontally via doubly-linked lists to allow fast sequential range scans. B-Trees contrast with **Hash Indexes**, which use hash functions for $O(1)$ point lookups but cannot evaluate range operators (`<`, `>`, `BETWEEN`, `LIKE 'abc%'`). A critical operational requirement for B-Tree index utilization is **SARGability (Search Argument Ability)**: predicates must compare un-transformed indexed columns against constant literals (`WHERE age >= 21`). Wrapping indexed columns in scalar functions (`WHERE YEAR(created_at) = 2026`) invalidates B-Tree index traversal, forcing the database engine to fall back to a slow $O(N)$ Full Table Scan."
+whyItMatters: "B-Tree index internals dictate whether query predicates execute sub-millisecond B-Tree seeks or 2-hour full table scans."
+whyItMattersBullets:
+  - "Business Value: Protects OLTP application throughput by ensuring sub-millisecond database response times."
+  - "Performance Impact: Replaces $O(N)$ full table scans with $O(\\log N)$ B-Tree index seeks."
+  - "Scalability: Enables high-concurrency transactional writes and point lookups over billion-row tables."
+  - "Maintainability: Guides physical database tuning and prevents un-indexed foreign key lock contention."
+  - "Enterprise Use Cases: OLTP primary key lookups, foreign key join acceleration, ordered range queries."
+syntax:
+  language: "sql"
+  filename: "btree_index_demo.sql"
+  code: |
+    -- 1. Standard B-Tree Index Creation (PostgreSQL / ANSI SQL)
+    CREATE INDEX idx_orders_customer_date 
+    ON enterprise_sales.orders (customer_id, order_date DESC);
+
+    -- 2. SARGable Query (Leverages B-Tree Index Seek in O(log N) Time!)
+    SELECT order_id, total_amount
+    FROM enterprise_sales.orders
+    WHERE customer_id = 98450                                -- Index Seek on customer_id!
+      AND order_date >= '2026-01-01';                        -- Range Scan on order_date!
+
+    -- 3. NON-SARGable Anti-Pattern (INVALIDATES B-Tree Index -> Triggers Full Table Scan!)
+    -- SELECT order_id FROM orders WHERE YEAR(order_date) = 2026; -- BAD! Function wraps indexed column!
+  explanation: "Exhibits B-Tree index creation and compares SARGable index seeks against non-SARGable full table scans."
+realWorldExample: |
+  Industry: Online Payment Processing & Fraud Auditing.
+  Business Problem: A payment platform processed 50 million daily transaction lookups using `SELECT * FROM transactions WHERE DATE(created_at) = '2026-01-15'`. Because `DATE()` wrapped the indexed `created_at` timestamp column, the database engine executed a Full Table Scan on every single API request. Database CPU hit 100%, causing checkout timeouts across payment gateways.
+  Technical Solution: Data engineers refactored the non-SARGable query to a **SARGable Half-Open Range Predicate**: `WHERE created_at >= '2026-01-15 00:00:00' AND created_at < '2026-01-16 00:00:00'`. The engine shifted from a 45-second Full Table Scan to a **3-millisecond B-Tree Index Seek**, dropping database CPU utilization to 4%.
+diagram:
+  type: "mermaid"
+  caption: "B-Tree Index Physical Structure: Root Node -> Intermediate Nodes -> Leaf Pages (Doubly-Linked List)."
+  mermaid: |
+    graph TD
+        subgraph Root["Root Node Page (O(log N) Entry)"]
+            R["Key Bounds: [100 - 500]"]
+        end
+
+        subgraph Intermediate["Intermediate Pages"]
+            I1["Keys: [100 - 300]"]
+            I2["Keys: [301 - 500]"]
+            R --> I1 & I2
+        end
+
+        subgraph Leaf_Pages["Leaf Pages (Doubly-Linked List)"]
+            L1["Leaf 1: Key 101 -> CTID (10,5) <--> Key 150 -> CTID (10,9)"]
+            L2["Leaf 2: Key 305 -> CTID (12,1) <--> Key 490 -> CTID (14,2)"]
+            I1 --> L1
+            I2 --> L2
+        end
+
+        style Root fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Intermediate fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Leaf_Pages fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Ensure predicates are **SARGable**: keep indexed columns on one side of the operator without scalar functions."
+  - "✔ Use half-open range comparisons (`>= AND <`) instead of scalar functions (`DATE()`) on indexed timestamp columns."
+  - "✔ Create B-Tree indexes on foreign key columns (`customer_id`) to accelerate join lookups and cascade deletes."
+  - "✔ Prefer B-Tree indexes over Hash Indexes for general-purpose workloads because B-Trees support both point and range queries."
+  - "✔ Monitor and drop unused B-Tree indexes; every index incurs write performance overhead during `INSERT`, `UPDATE`, and `DELETE`."
+commonMistakes:
+  - mistake: "Wrapping indexed columns in scalar functions (e.g. WHERE UPPER(last_name) = 'SMITH')."
+    whyIncorrect: "Makes the predicate non-SARGable, forcing the database engine to execute a slow $O(N)$ Full Table Scan."
+  - mistake: "Using a leading wildcard in LIKE queries (e.g. WHERE email LIKE '%@gmail.com')."
+    whyIncorrect: "Leading wildcards prevent B-Tree index traversal because the starting search characters are unknown."
+  - mistake: "Over-indexing high-churn OLTP tables."
+    whyIncorrect: "Every index requires synchronous disk updates during DML operations, slowing down `INSERT` throughput."
+  - mistake: "Expecting Hash Indexes to accelerate ORDER BY or BETWEEN range queries."
+    whyIncorrect: "Hash indexes store unsorted bucket hashes and cannot evaluate range or sorting operators."
+performanceTips:
+  - "B-Tree leaf pages are connected via doubly-linked lists, allowing fast sequential scanning after the initial index seek."
+  - "In PostgreSQL, B-Tree index deduplication (v13+) compresses duplicate key entries, reducing index storage footprint by up to 40%."
+  - "In Clustered Index tables (SQL Server, MySQL InnoDB), the B-Tree leaf pages store the actual table row data directly."
+  - "Use `EXPLAIN` to verify `Index Scan` (B-Tree Seek + Heap Fetch) vs `Index Only Scan` (Covering Index)."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is a B-Tree Index, how does it navigate to data, and how does it differ from a Hash Index?"
+    whyInterviewersAsk: "Tests fundamental knowledge of database indexing structures, logarithmic search complexity, and range query capabilities."
+    answer: |
+      A **B-Tree (Balanced Tree) Index** is a multi-level search tree structure that keeps index keys in a **strictly sorted order**.
+
+      **How it Navigates to Data**:
+      - It starts at the **Root Node** and compares the target key value against page bounds.
+      - It traverses down through **Intermediate Nodes** in $O(\log N)$ logarithmic steps until it hits a **Leaf Page**.
+      - In a Non-Clustered Index, the Leaf Page contains the sorted key and a physical row pointer (`CTID` / Row ID) that points to the actual data tuple on disk.
+      - Because Leaf Pages are connected via doubly-linked lists, B-Trees excel at both **Point Lookups** (`WHERE id = 10`) and **Range Scans** (`WHERE date BETWEEN ...`).
+
+      **Difference from a Hash Index**:
+      - **Hash Index**: Maps keys to hash buckets. It provides fast $O(1)$ point lookups (`=`), but **cannot evaluate range queries** (`<`, `>`, `BETWEEN`, `LIKE 'a%'`) or `ORDER BY` sorting because hash values are unordered.
+      - **B-Tree Index**: Provides $O(\log N)$ point lookups AND supports range queries, prefix searches, and sorting.
+    candidateMistakes: "Claiming Hash Indexes support range queries like BETWEEN."
+    followUpQuestions:
+      - "What is an Index Seek vs an Index Scan?"
+      - "What is a Clustered Index?"
+    tips: "Explain: B-Tree stores sorted keys in tree pages ($O(\\log N)$ time, supports range queries). Hash Index uses hash buckets ($O(1)$ point lookup only, 0 range support)."
+
+  - level: "Intermediate"
+    question: "What is SARGability in SQL queries, and why does writing `WHERE YEAR(created_at) = 2026` break B-Tree index usage?"
+    whyInterviewersAsk: "Evaluates candidate deep understanding of predicate evaluation, function wrapping, and query optimization."
+    answer: |
+      **SARGability** stands for **Search Argument Ability**. A query predicate is SARGable if the database engine can use a B-Tree index to perform a fast **Index Seek** directly to matching rows.
+
+      **Why `WHERE YEAR(created_at) = 2026` breaks B-Tree index usage**:
+      A B-Tree index stores raw timestamp values (e.g. `'2026-03-15 10:30:00'`) in sorted order.
+
+      When you wrap the indexed column in a scalar function (`YEAR(created_at)`):
+      1. The database engine does NOT store pre-calculated `YEAR()` values in the standard B-Tree index.
+      2. It cannot predict the output of `YEAR()` without executing that function on every row in the table.
+      3. It loses the ability to navigate the sorted B-Tree structure, invalidating the Index Seek!
+      4. The engine falls back to a slow **Full Table Scan**, executing `YEAR()` on every single row ($O(N)$ operations).
+
+      **How to Rewrite it as SARGable**:
+      Isolate the raw column on one side of the operator using a **Half-Open Interval**:
+      ```sql
+      WHERE created_at >= '2026-01-01 00:00:00' 
+        AND created_at <  '2027-01-01 00:00:00'
+      ```
+      Now, `created_at` is un-transformed. The engine navigates the B-Tree index directly to `'2026-01-01'`, executing a 2-millisecond Index Range Scan.
+    candidateMistakes: "Thinking the database automatically pre-computes scalar functions on B-Tree indexed columns at runtime during index seeks."
+    followUpQuestions:
+      - "What is an Expression Index?"
+      - "Why does `WHERE name LIKE '%smith'` break SARGability while `WHERE name LIKE 'smith%'` is SARGable?"
+    tips: "Detail: 1) SARGable = Allows B-Tree Index Seek. 2) Wrapping column in scalar function (`YEAR(col)`) breaks tree traversal -> Full Table Scan. 3) Fix: Rewrite to half-open range (`>= '2026-01-01' AND < '2027-01-01'`)."
+
+  - level: "Senior"
+    question: "Scenario: An OLTP system handles 10,000 writes per second. A developer proposes adding 8 new B-Tree indexes to accelerate reporting queries. As the Lead Database Architect, how do you evaluate and address the write amplification and lock contention risks?"
+    whyInterviewersAsk: "Tests senior database architecture leadership in balancing read indexing against OLTP write amplification, buffer pool page splits, and lock contention."
+    answer: |
+      Adding 8 new B-Tree indexes to an OLTP table handling 10,000 writes/sec is a dangerous proposal that will severely degrade database throughput.
+
+      Here is how I evaluate and resolve the write amplification risk:
+
+      **1. Quantify Write Amplification & Page Split Overhead**:
+         - Every `INSERT` statement must synchronously insert a key entry into all 9 B-Tree indexes (1 primary + 8 secondary).
+         - Every `UPDATE` on indexed columns forces physical index entry deletions and insertions.
+         - High write volume on non-sequential index keys causes **B-Tree Page Splits** (allocating and reorganizing 8 KB storage pages), leading to severe WAL log write amplification and disk I/O bottlenecks.
+
+      **2. Measure & Consolidate Index Proposals**:
+         - Audit the 8 proposed indexes. Often, 8 single-column indexes can be consolidated into **2 or 3 Composite Covering Indexes** that serve multiple reporting queries simultaneously.
+         - Use `EXPLAIN` to ensure new indexes support **Index Only Scans** (`INCLUDE` clause), avoiding expensive heap table lookups.
+
+      **3. Offload Analytical Reporting (Read/Write Separation)**:
+         - Do NOT pollute a 10,000 write/sec OLTP primary database with heavy reporting indexes.
+         - Stream transactional writes asynchronously to a **Read Replica** or a columnar analytical lakehouse (Snowflake / BigQuery / ClickHouse) using Change Data Capture (Debezium + Kafka).
+         - Maintain lean, minimal B-Tree indexes on the primary OLTP database (strictly supporting PK, FK, and critical API lookups), while building rich analytical indexes on the read replica/lakehouse.
+
+      Consolidating indexes and separating OLTP write workloads from reporting replicas protects 10,000 write/sec SLAs while delivering high-speed reporting.
+    candidateMistakes: "Approving all 8 indexes without calculating the write amplification impact on DML throughput and WAL logging."
+    followUpQuestions:
+      - "What is a B-Tree Page Split in database storage engines?"
+      - "How does Write-Ahead Logging (WAL) interact with index page updates?"
+    tips: "Structure around: 1) Explain write amplification (1 INSERT updates 9 index trees, triggering B-Tree page splits & WAL log overhead). 2) Consolidate 8 indexes into 2 composite covering indexes. 3) Offload heavy reporting to Read Replicas via CDC."
+---

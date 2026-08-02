@@ -1,0 +1,161 @@
+---
+title: "NULL Values & Three-Valued Logic (3VL)"
+category: "sql"
+subcategory: "Query Execution & Filters"
+difficulty: "beginner"
+tags: ["sql", "null", "three-valued-logic", "3vl", "boolean-logic", "data-cleansing", "sql-gotchas"]
+definition: "In SQL, `NULL` represents a missing, unknown, or inapplicable data value. Unlike traditional 2-valued boolean logic (TRUE or FALSE) found in languages like Python or Java, SQL operates on **Three-Valued Logic (3VL)**: `TRUE`, `FALSE`, and `UNKNOWN`. Comparing any value to `NULL` using standard equality operators (`= NULL` or `<> NULL`) does not return TRUE or FALSE; it evaluates to **`UNKNOWN`**. In SQL `WHERE` and `HAVING` clauses, filters discard rows unless the predicate evaluates strictly to **`TRUE`**—meaning `UNKNOWN` results are silently filtered out. This behavior creates notorious production bugs. Writing `WHERE status <> 'INACTIVE'` silently discards all rows where `status` is `NULL` because `NULL <> 'INACTIVE'` evaluates to `UNKNOWN`. Even worse, writing `WHERE col NOT IN (SELECT subquery)` returns **zero rows for the entire query** if the subquery returns even a single `NULL` value! Data engineers use explicit `IS NULL`, `IS NOT NULL`, `IS DISTINCT FROM`, and `COALESCE()` expressions to handle unknown states predictably across data pipelines."
+whyItMatters: "Understanding Three-Valued Logic prevents zero-row query bugs and accidental data loss during filtering."
+whyItMattersBullets:
+  - "Business Value: Guarantees accurate financial calculations and prevents missing data records in executive metrics."
+  - "Performance Impact: Writing safe `NOT EXISTS` queries instead of `NOT IN (NULL)` avoids disastrous subquery traps."
+  - "Scalability: Ensures consistent data cleansing behavior across distributed lakehouse transformation pipelines."
+  - "Maintainability: Clarifies handling of missing values for team members reading complex SQL filters."
+  - "Enterprise Use Cases: Auditing missing customer contact data, writing safe NOT IN subqueries, data warehouse staging."
+syntax:
+  language: "sql"
+  filename: "three_valued_logic_demo.sql"
+  code: |
+    -- 1. INCORRECT Syntax (BUG: Returns 0 rows because '= NULL' evaluates to UNKNOWN!)
+    SELECT customer_id, email FROM enterprise_crm.customers WHERE email = NULL;
+
+    -- 2. CORRECT Syntax for NULL checking
+    SELECT customer_id, email FROM enterprise_crm.customers WHERE email IS NULL;
+
+    -- 3. Safe Comparison: IS DISTINCT FROM (PostgreSQL / Snowflake / Standard SQL)
+    -- Treats NULL as a known value for comparison without evaluating to UNKNOWN!
+    SELECT * FROM enterprise_crm.customers 
+    WHERE status IS DISTINCT FROM 'INACTIVE';                        -- Correctly INCLUDES NULL status rows!
+
+    -- 4. Fatal NOT IN (NULL) Trap Example
+    -- If subquery returns (1, 2, NULL), 'NOT IN' evaluates to UNKNOWN for ALL rows -> 0 Rows Returned!
+    SELECT * FROM enterprise_crm.orders 
+    WHERE customer_id NOT IN (SELECT customer_id FROM enterprise_crm.blacklisted_customers); -- DANGEROUS!
+  explanation: "Exhibits 3VL behavior: IS NULL, IS DISTINCT FROM, and the fatal NOT IN (NULL) subquery trap."
+realWorldExample: |
+  Industry: Retail Banking & Compliance Auditing.
+  Business Problem: A bank ran a compliance script to find active customer accounts that were NOT flagged as fraudulent: `SELECT * FROM accounts WHERE fraud_flag <> TRUE`. The table contained 500,000 un-flagged accounts where `fraud_flag` was `NULL`. Because `NULL <> TRUE` evaluates to `UNKNOWN`, the script silently excluded all 500,000 accounts, reporting 0 un-flagged accounts and triggering an emergency audit failure.
+  Technical Solution: Data engineers rewrote the filter using `IS DISTINCT FROM`: `WHERE fraud_flag IS DISTINCT FROM TRUE` (or `WHERE fraud_flag IS NULL OR fraud_flag = FALSE`). The script correctly included all 500,000 accounts.
+diagram:
+  type: "mermaid"
+  caption: "Three-Valued Logic (3VL) Truth Table: How UNKNOWN values interact with AND / OR / NOT operators."
+  mermaid: |
+    graph TD
+        subgraph Logic_Evaluation["SQL 3VL Evaluation"]
+            E1["TRUE AND UNKNOWN -> UNKNOWN (Discarded by WHERE!)"]
+            E2["FALSE AND UNKNOWN -> FALSE (Discarded by WHERE!)"]
+            E3["TRUE OR UNKNOWN -> TRUE (Passed by WHERE!)"]
+            E4["NOT (UNKNOWN) -> UNKNOWN (Discarded by WHERE!)"]
+        end
+
+        subgraph Predicate_Filter["WHERE Predicate Gate"]
+            G{"Is Result TRUE?"}
+            P["PASS: Include Row in Output"]
+            D["DISCARD: Remove Row from Output"]
+        end
+
+        E1 & E2 & E4 --> G -- "NO (UNKNOWN / FALSE)" --> D
+        E3 --> G -- "YES (TRUE)" --> P
+
+        style Logic_Evaluation fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Predicate_Filter fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Outcome fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Use `IS NULL` or `IS NOT NULL` when testing for missing values; never use `= NULL` or `<> NULL`."
+  - "✔ Use `IS DISTINCT FROM` (or `COALESCE`) when comparing nullable columns to ensure `NULL` is treated as a distinct value."
+  - "✔ Always use `NOT EXISTS` or `LEFT JOIN ... WHERE key IS NULL` instead of `NOT IN` when checking subquery non-existence."
+  - "✔ Remember that aggregate functions (`SUM`, `AVG`, `COUNT(col)`) ignore `NULL` values, but `COUNT(*)` counts all rows."
+  - "✔ Set explicit `NOT NULL` constraints on columns in DDL schemas unless `NULL` represents a valid business state."
+commonMistakes:
+  - mistake: "Writing `WHERE column = NULL` or `WHERE column <> NULL`."
+    whyIncorrect: "Compares a value to `NULL` using standard equality, evaluating to `UNKNOWN` and discarding 100% of rows."
+  - mistake: "Using `NOT IN (SELECT col FROM table)` when the subquery column can contain NULL values."
+    whyIncorrect: "If the subquery returns even a single `NULL`, the entire `NOT IN` expression evaluates to `UNKNOWN`, returning 0 rows."
+  - mistake: "Expecting AVG(column) to divide by the total number of physical table rows."
+    whyIncorrect: "`AVG()` ignores `NULL` rows entirely, dividing the sum by only the non-null row count, inflating the average."
+  - mistake: "Writing `WHERE status <> 'INACTIVE'` and expecting it to include NULL status rows."
+    whyIncorrect: "`NULL <> 'INACTIVE'` evaluates to `UNKNOWN`, silently discarding all rows where `status` is `NULL`."
+performanceTips:
+  - "`NOT EXISTS` subqueries compile into efficient Anti-Joins, completely avoiding the `NOT IN (NULL)` evaluation trap."
+  - "PostgreSQL `IS DISTINCT FROM` is optimized by the CBO to use B-Tree index scans when indexed properly."
+  - "Use `COALESCE(col, default_val)` to assign fallback values before executing math calculations or string concatenation."
+  - "`COUNT(*)` reads table metadata or index pages; `COUNT(column)` must evaluate every row for `NULL` status."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is Three-Valued Logic (3VL) in SQL, and why does `WHERE col = NULL` fail to return rows?"
+    whyInterviewersAsk: "Tests fundamental understanding of NULL mechanics, 3VL truth tables, and common SQL debugging gotchas."
+    answer: |
+      In standard programming languages, boolean logic is 2-valued: `TRUE` or `FALSE`. SQL operates on **Three-Valued Logic (3VL)**: `TRUE`, `FALSE`, and `UNKNOWN`.
+
+      `NULL` in SQL represents an unknown or missing piece of information. Because it is unknown, you cannot compare it using standard equality.
+
+      If you ask the database: *"Is this Unknown value equal to that Unknown value?"* (`NULL = NULL`), the database cannot answer Yes or No. It answers: *"I don't know"* (`UNKNOWN`).
+
+      When a query evaluates a `WHERE` clause, it requires the expression to evaluate strictly to **`TRUE`** to include the row. If the expression evaluates to `FALSE` or `UNKNOWN`, the row is discarded.
+
+      Because `WHERE col = NULL` evaluates to `UNKNOWN` for every single row in the table, the `WHERE` clause discards all rows, returning an empty result set.
+
+      To fix this, you must use `WHERE col IS NULL` or `WHERE col IS NOT NULL`, which specifically check for the presence of the NULL state.
+    candidateMistakes: "Claiming `NULL = NULL` evaluates to FALSE rather than explaining that it evaluates to UNKNOWN in 3VL."
+    followUpQuestions:
+      - "What does `NULL <> NULL` evaluate to in 3VL?"
+      - "How do aggregate functions like `SUM()` or `AVG()` handle NULL values?"
+    tips: "Explain: 3VL has 3 states (TRUE, FALSE, UNKNOWN). Comparing anything to NULL evaluates to UNKNOWN. WHERE only passes TRUE rows."
+
+  - level: "Intermediate"
+    question: "Explain the 'NOT IN (NULL)' trap. Why does `WHERE id NOT IN (SELECT id FROM t)` return zero rows if the subquery contains a single NULL value?"
+    whyInterviewersAsk: "Evaluates candidate deep knowledge of subquery evaluation, set logic, and production query bug resolution."
+    answer: |
+      The **`NOT IN (NULL)` trap** is one of the most dangerous bugs in SQL, and it directly stems from Three-Valued Logic.
+
+      Under the hood, `x NOT IN (1, 2, NULL)` is expanded by the database engine into a logical `AND` chain:
+      `x <> 1 AND x <> 2 AND x <> NULL`
+
+      Let's evaluate what happens when `x` is compared to `NULL`:
+      1. `x <> 1` evaluates to `TRUE` (assuming `x` is 3).
+      2. `x <> 2` evaluates to `TRUE`.
+      3. `x <> NULL` evaluates to **`UNKNOWN`**!
+
+      So the entire expression becomes:
+      `TRUE AND TRUE AND UNKNOWN` -> **`UNKNOWN`**
+
+      Because the result is `UNKNOWN`, the `WHERE` clause discards the row. And because `x <> NULL` evaluates to `UNKNOWN` for **every single row in the table**, the entire query returns **zero rows**! A single `NULL` in a `NOT IN` subquery completely destroys the query result set.
+
+      To fix this, senior engineers never use `NOT IN` for subqueries. We use **`NOT EXISTS`** or a **`LEFT JOIN ... WHERE key IS NULL`** (an Anti-Join). `NOT EXISTS` uses boolean existence logic rather than 3VL value comparison, making it 100% immune to NULL values.
+    candidateMistakes: "Suggesting `NOT IN` is safe as long as you wrap the outer query in `COALESCE`."
+    followUpQuestions:
+      - "Why is NOT EXISTS immune to NULL values in the subquery?"
+      - "How does an Anti-Join execute physically in PostgreSQL or Spark SQL?"
+    tips: "Walk through the expansion: `x NOT IN (1, NULL)` becomes `x != 1 AND x != NULL`. Anything `!= NULL` is UNKNOWN, causing `TRUE AND UNKNOWN` = UNKNOWN."
+
+  - level: "Senior"
+    question: "Scenario: An executive reporting query computes `AVG(discount_percent)` across 10 million sales records. The column contains NULL values for non-discounted sales. Why is the reported average mathematically incorrect, and how do you fix it?"
+    whyInterviewersAsk: "Tests senior-level understanding of SQL aggregate semantics, NULL handling, data distribution skew, and business logic reconciliation."
+    answer: |
+      This is a classic real-world analytics flaw caused by misunderstanding how ANSI SQL aggregate functions treat `NULL` values.
+
+      By default, ANSI SQL aggregate functions—like `AVG()`, `SUM()`, and `COUNT(column)`—**completely ignore `NULL` values** during calculation.
+
+      If you have 10 rows:
+      - 2 rows have `discount_percent = 50`
+      - 8 rows have `discount_percent = NULL` (meaning no discount was given, i.e., 0%)
+
+      When you run `AVG(discount_percent)`:
+      - The `SUM` is $50 + 50 = 100$.
+      - The `COUNT` is **2** (because `AVG` ignores the 8 `NULL` rows!).
+      - The reported average is $100 / 2 = \mathbf{50\%}$.
+
+      The business executive sees an average discount of **50%**, when in reality, 10 items were sold for a total discount of 100%, meaning the true business average discount across all sales is $100 / 10 = \mathbf{10\%}$!
+
+      To fix this, you must explicitly substitute `NULL` with `0` before calculating the average using `COALESCE`:
+      ```sql
+      SELECT AVG(COALESCE(discount_percent, 0.00)) AS true_avg_discount
+      FROM enterprise_sales.orders;
+      ```
+      Now, `COALESCE` replaces the 8 `NULL` rows with `0.00`. `AVG()` processes all 10 rows, dividing $100$ by $10$ to return the mathematically accurate **10%** average.
+    candidateMistakes: "Failing to recognize that `AVG(column)` calculates `SUM(column) / COUNT(non-null column)` rather than `SUM(column) / COUNT(*)`."
+    followUpQuestions:
+      - "How does `COUNT(*)` differ from `COUNT(column_name)` when NULLs are present?"
+      - "How does `SUM(column)` handle a table where ALL rows are NULL?"
+    tips: "Explain: `AVG(col)` ignores NULLs (divides sum by non-null count). Fix: Use `AVG(COALESCE(col, 0))` to include zero-value rows in the denominator."
+---

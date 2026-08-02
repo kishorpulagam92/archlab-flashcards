@@ -1,0 +1,157 @@
+---
+title: "MERGE INTO & UPSERT Operations"
+category: "sql"
+subcategory: "Data Operations & Transactions"
+difficulty: "intermediate"
+tags: ["sql", "merge", "upsert", "on-conflict", "cdc", "data-warehousing", "dml"]
+definition: "The `MERGE INTO` statement (commonly referred to as an **UPSERT**—a portmanteau of Update and Insert) is an ANSI SQL DML construct that atomically synchronizes a target table with a source dataset by executing conditional `UPDATE`, `INSERT`, or `DELETE` operations in a single atomic pass. Based on matching join predicates between source and target rows, `MERGE INTO` evaluates three primary conditional branches: `WHEN MATCHED THEN UPDATE` (modifies existing target rows), `WHEN NOT MATCHED THEN INSERT` (inserts new source records), and optionally `WHEN MATCHED AND ... THEN DELETE` (removes obsolete target records). `MERGE INTO` exists because modern data pipelines continuously ingest Change Data Capture (CDC) streams and delta batches that contain a mixture of new records and updated entity attributes. Without `MERGE INTO`, data engineers were forced to execute separate `UPDATE` and `INSERT` statements wrapped in complex transactions, risking race conditions and duplicate key errors. Mechanically, cloud data warehouses (Snowflake, Databricks Delta Lake, BigQuery) execute `MERGE` by performing a full outer join between target micro-partitions and incoming delta files, rewriting affected data files atomically. The primary advantage of `MERGE INTO` is single-pass atomic synchronization; the primary limitation is performance degradation if target tables lack proper partition clustering."
+whyItMatters: "MERGE INTO synchronizes CDC delta streams with target data warehouse tables atomically in a single pass."
+whyItMattersBullets:
+  - "Business Value: Maintains 100% accurate, up-to-date customer dimension tables from streaming CDC webhooks."
+  - "Performance Impact: Replaces separate UPDATE + INSERT transaction blocks with a single optimized table pass."
+  - "Scalability: Scales to multi-terabyte Delta Lake / Snowflake tables when matched on partition keys."
+  - "Maintainability: Standardizes Slowly Changing Dimension (SCD Type 1) updates inside version-controlled dbt models."
+  - "Enterprise Use Cases: Ingesting Debezium CDC logs, updating customer profile attributes, daily product catalog sync."
+syntax:
+  language: "sql"
+  filename: "merge_upsert_syntax.sql"
+  code: |
+    -- ANSI SQL MERGE INTO Statement (Snowflake / Databricks / BigQuery / Oracle)
+    MERGE INTO enterprise_dw.dim_customers AS target
+    USING enterprise_staging.stg_customer_updates AS source
+       ON target.customer_id = source.customer_id                  -- Match predicate key
+
+    -- Branch 1: If customer exists, UPDATE target attributes
+    WHEN MATCHED AND (target.email <> source.email OR target.status <> source.status) THEN
+        UPDATE SET 
+            target.email = source.email,
+            target.status = source.status,
+            target.updated_at = CURRENT_TIMESTAMP
+
+    -- Branch 2: If customer is new, INSERT new row into target
+    WHEN NOT MATCHED THEN
+        INSERT (customer_id, customer_name, email, status, created_at)
+        VALUES (source.customer_id, source.customer_name, source.email, source.status, CURRENT_TIMESTAMP);
+  explanation: "Synchronizes target customer table with staging updates: updating modified emails/statuses and inserting new customers."
+realWorldExample: |
+  Industry: FinTech & Digital Wallet Services.
+  Business Problem: A digital wallet app processed 5 million daily account updates from Kafka CDC streams. Running legacy `UPDATE customers WHERE id = ...; INSERT INTO customers ... IF NOT EXISTS` caused severe lock contention and primary key duplicate violations during peak load.
+  Technical Solution: Implementing `MERGE INTO dim_customers` in Delta Lake processed CDC micro-batches atomically every 5 minutes. Primary key collisions dropped to 0, and batch processing throughput increased by 6x.
+diagram:
+  type: "mermaid"
+  caption: "MERGE INTO evaluates source vs target matching keys to route rows to UPDATE or INSERT branches."
+  mermaid: |
+    graph TD
+        subgraph Input_Sources["Input Datasets"]
+            SRC["Source Delta Batch (CDC Records)"]
+            TGT["Target Table (Production Table)"]
+        end
+
+        subgraph Join_Match["ON target.id = source.id"]
+            M{"Matching Key Exists in Target?"}
+        end
+
+        subgraph Execution_Branches["MERGE Conditional Execution"]
+            UPD["WHEN MATCHED THEN UPDATE<br/>(Overwrites modified target attributes)"]
+            INS["WHEN NOT MATCHED THEN INSERT<br/>(Appends new entity rows)"]
+        end
+
+        SRC & TGT --> M
+        M -- "YES" --> UPD
+        M -- "NO" --> INS
+
+        style Join_Match fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style UPD fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+        style INS fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Ensure source staging tables are deduplicated on the match key before executing a `MERGE` statement."
+  - "✔ Include partition pruning columns in the `MERGE ... ON` clause to restrict file scans in cloud data warehouses."
+  - "✔ Add attribute change checks (`target.col <> source.col`) to `WHEN MATCHED` to avoid updating unchanged rows."
+  - "✔ Use `INSERT OVERWRITE` instead of `MERGE` if replacing entire partition blocks in static batch ETL pipelines."
+  - "✔ Use PostgreSQL `INSERT INTO ... ON CONFLICT (id) DO UPDATE` for high-concurrency OLTP upserts."
+commonMistakes:
+  - mistake: "Passing duplicate match keys in the source dataset."
+    whyIncorrect: "If the source contains duplicate keys matching a single target row, ANSI SQL throws a runtime error: `ON search condition matched multiple rows`."
+  - mistake: "Omitting change detection predicates in WHEN MATCHED."
+    whyIncorrect: "Forces the database to rewrite target data pages for rows whose values have not actually changed, wasting disk I/O."
+  - mistake: "Using MERGE for pure append-only data ingestion."
+    whyIncorrect: "`MERGE` incurs join comparison overhead; use simple `INSERT INTO` for pure append-only event logs."
+  - mistake: "Mismatched data types in match predicate `ON` clauses."
+    whyIncorrect: "Prevents index usage or partition pruning, causing full table scans during the MERGE join stage."
+performanceTips:
+  - "In Delta Lake and Databricks, run `OPTIMIZE` and `Z-ORDER` on target merge keys to accelerate join file pruning."
+  - "Deduplicate staging data using `QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at DESC) = 1` before calling `MERGE`."
+  - "PostgreSQL's `ON CONFLICT DO UPDATE` uses fast row-level speculative insertion without building join trees."
+  - "In Snowflake, clustering target tables on the `MERGE` match key minimizes the number of micro-partitions rewritten."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is an UPSERT operation, and what does the MERGE INTO statement accomplish in SQL?"
+    whyInterviewersAsk: "Tests fundamental comprehension of data synchronization, atomic DML commands, and CDC ingestion concepts."
+    answer: |
+      Start with a direct definition of UPSERT and MERGE INTO functionality.
+
+      An **UPSERT** (Update + Insert) is a database operation that atomically updates an existing record if it already exists in the target table, or inserts it as a new row if it does not exist.
+
+      In an interview, detail the **`MERGE INTO` statement**:
+      '`MERGE INTO` is the ANSI SQL standard DML statement used to execute UPSERT operations. It evaluates a join condition between a target table and a source dataset, routing rows into conditional branches:
+      - `WHEN MATCHED THEN UPDATE`: Modifies target attributes for existing records.
+      - `WHEN NOT MATCHED THEN INSERT`: Appends new records into the target table.'
+
+      Conclude with an enterprise use case: 'Data engineers use `MERGE INTO` to synchronize raw CDC delta feeds into Medallion Silver/Gold data warehouse tables in a single atomic pass.'
+    candidateMistakes: "Claiming MERGE can only insert rows, or confusing MERGE with UNION."
+    followUpQuestions:
+      - "What PostgreSQL clause performs an UPSERT instead of MERGE INTO?"
+      - "Can MERGE INTO delete rows from the target table?"
+    tips: "Explain: UPSERT = Update or Insert. MERGE INTO is the ANSI SQL statement that evaluates WHEN MATCHED (UPDATE) and WHEN NOT MATCHED (INSERT)."
+
+  - level: "Intermediate"
+    question: "What causes the error 'MERGE statement matched a row in the target table multiple times', and how do you prevent it?"
+    whyInterviewersAsk: "Evaluates candidate real-world experience with MERGE non-determinism, duplicate staging keys, and data pre-cleansing."
+    answer: |
+      Structure your answer by explaining **Target Key Ambiguity** and the **Source Deduplication Fix**.
+
+      1) **Root Cause**:
+         ANSI SQL standards mandate that a `MERGE` statement must be deterministic. If a single row in the target table matches **MULTIPLE rows** in the source dataset (e.g. source has 2 updates for `customer_id = 101`), the database engine cannot determine WHICH source row's values should win. The engine aborts the transaction with error: `ON search condition matched multiple rows`.
+
+      2) **Prevention / Fix**:
+         You MUST guarantee that the source dataset contains strictly **UNIQUE keys** before executing `MERGE`:
+         - Deduplicate the source staging data using a CTE with `ROW_NUMBER()`:
+           ```sql
+           WITH DeduplicatedSource AS (
+               SELECT *, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY updated_at DESC) AS rn
+               FROM stg_updates
+           )
+           MERGE INTO target USING (SELECT * FROM DeduplicatedSource WHERE rn = 1) AS source...
+           ```
+
+      Conclude by stating: 'Always deduplicate CDC staging batches on the business key prior to merging.'
+    candidateMistakes: "Blaming the target table schema instead of non-unique keys in the source staging dataset."
+    followUpQuestions:
+      - "Why does Snowflake throw an error on multi-matched MERGE updates?"
+      - "What is the difference between SCD Type 1 and SCD Type 2 MERGE patterns?"
+    tips: "Detail: Cause = Multiple source rows matching 1 target row (ambiguous update winner). Fix: Deduplicate source using ROW_NUMBER() = 1 before MERGE."
+
+  - level: "Senior"
+    question: "Scenario: A 10-terabyte Delta Lake / Snowflake target table suffers from extreme query slowdown and high credit consumption during daily 1-million row MERGE jobs. How do you optimize it?"
+    whyInterviewersAsk: "Tests senior data lakehouse optimization skills, file pruning, partition alignment, Z-Ordering, and incremental merge strategies."
+    answer: |
+      Answer using a diagnostic and optimization strategy covering Micro-Partition Pruning, Z-Ordering, and Merge Condition Tuning.
+
+      First, outline **Root-Cause Analysis**:
+      In columnar data lakehouses (Snowflake / Delta Lake), `MERGE INTO` requires identifying which physical micro-partition files contain target match keys, reading those files, updating them, and writing NEW replacement files. If the target table is not clustered/partitioned on the merge key, `MERGE` scans and rewrites 100% of the 10-terabyte storage files (File Amplification).
+
+      Second, detail the **Optimization Blueprint**:
+      1) **Partition & Cluster Alignment**: Cluster or Z-ORDER the target table on the merge match key (`Z-ORDER BY (customer_id)`). This concentrates matching keys into a small fraction of micro-partitions.
+      2) **Include Partition Filters in `ON` Clause**: Add explicit range/date filters to the `ON` clause:
+         `ON target.date_key >= '2026-01-01' AND target.customer_id = source.customer_id`.
+         This allows the query planner to prune 99% of historical storage files instantly.
+      3) **Add Change Detection Checks**: Add `WHEN MATCHED AND (target.hash <> source.hash)` to avoid rewriting files for un-changed rows.
+      4) **Batch Small CDC Files**: Compact small CDC JSON files into larger 100MB Parquet batches before executing `MERGE`.
+
+      Conclude by demonstrating the result: 'Z-Ordering target keys and adding date pruning to the `ON` clause reduced micro-partition rewrites by 95%, cutting MERGE runtime from 1.5 hours to 3 minutes.'
+    candidateMistakes: "Suggesting increasing compute warehouse size without tuning file pruning or Z-Ordering target keys."
+    followUpQuestions:
+      - "What is File Amplification in lakehouse storage architectures?"
+      - "How does liquid clustering in Databricks improve MERGE performance over static partitioning?"
+    tips: "Structure around: 1) Z-Order/Cluster target on merge key -> 2) Add partition date filter to ON clause -> 3) Add hash change detection -> 4) Compact small CDC files."
+---

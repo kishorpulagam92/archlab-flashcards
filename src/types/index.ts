@@ -3,6 +3,8 @@ export type {
   FlashcardMeta,
   Difficulty,
   InterviewQuestion,
+  InterviewQuestionTiered,
+  CommonMistake,
   Diagram,
   RelatedConcept,
   FlashcardReference,

@@ -1,32 +1,158 @@
 ---
 title: "Slowly Changing Dimensions (SCD Type 1 vs. Type 2 vs. Type 3)"
+category: "data-modeling"
+subcategory: "Dimensional Modeling & Data Warehousing"
 difficulty: "intermediate"
-tags: ["data modeling", "scd", "scd type 1", "scd type 2", "kimball", "historical tracking"]
-definition: "Slowly Changing Dimensions (SCD) are strategies used in data warehousing to manage and track historical changes in dimension attributes (e.g. customer address updates) over time."
+tags: ["data-modeling", "scd", "scd-type-2", "dimensional-modeling", "surrogate-keys", "kimball", "data-warehousing"]
+definition: "Slowly Changing Dimensions (SCD) are data modeling techniques used in Kimball dimensional data warehouses to manage and track changes in dimension attribute data over time. A dimension attribute (such as a customer's address, marital status, or product price category) changes slowly and unpredictably. SCD Type 1 overwrites old attribute values with new ones, preserving zero history. SCD Type 2 creates a new dimension row for every attribute change, using surrogate keys, effective timestamps (`valid_from`, `valid_to`), and a current status flag (`is_current`) to preserve full point-in-time history. SCD Type 3 adds a new column to store the previous attribute value, capturing only limited historical state. Data engineers use SCD Type 2 for compliance, risk, and financial reporting where historical transactions must remain linked to the exact attribute state present when the transaction occurred. Mechanically, engines process SCD Type 2 updates using atomic `MERGE INTO` operations. The primary advantage of SCD Type 2 is 100% accurate historical reporting; the main limitation is dimension row expansion and complex surrogate key lookup joins."
+whyItMatters: "SCD Type 2 is critical for historical reporting accuracy, preventing attribute overwrites from distorting past audit records."
+whyItMattersBullets:
+  - "Business Value: Preserves compliance audit trails and accurate historical financial reporting."
+  - "Performance Impact: Enables fast point-in-time joins between fact tables and historical dimension surrogate keys."
+  - "Scalability: Manages millions of historical attribute version rows efficiently using integer surrogate keys."
+  - "Maintainability: Standardizes dimension version tracking across enterprise dbt / Spark pipelines."
+  - "Enterprise Use Cases: Customer address history, employee salary level tracking, policyholder risk tier changes."
+syntax:
+  language: "sql"
+  filename: "scd2_merge_pipeline.sql"
+  code: |
+    -- SCD Type 2 MERGE pattern: Expire old active row and insert new version
+    MERGE INTO dim_customer AS target
+    USING (
+        -- Combine incoming updates with existing active records to expire
+        SELECT customer_id AS merge_key, *, TRUE AS is_new_version FROM stg_customer_updates
+        UNION ALL
+        SELECT NULL AS merge_key, u.*, TRUE AS is_new_version 
+        FROM stg_customer_updates u
+        JOIN dim_customer c ON u.customer_id = c.customer_id AND c.is_current = TRUE
+        WHERE u.address <> c.address
+    ) AS source
+    ON target.customer_id = source.merge_key AND target.is_current = TRUE
+
+    -- Expire matching existing row
+    WHEN MATCHED AND source.is_new_version = TRUE THEN
+        UPDATE SET target.valid_to = CURRENT_TIMESTAMP(), target.is_current = FALSE
+
+    -- Insert brand new version row
+    WHEN NOT MATCHED THEN
+        INSERT (surrogate_key, customer_id, address, valid_from, valid_to, is_current)
+        VALUES (uuid(), source.customer_id, source.address, CURRENT_TIMESTAMP(), '9999-12-31', TRUE);
+  explanation: "Executes an atomic SCD Type 2 update: expires the old active dimension version and inserts a new version row with a new surrogate key."
+realWorldExample: |
+  Industry: Insurance & Risk Underwriting.
+  Business Problem: A policyholder moved from New York (low risk) to Miami (high hurricane risk) in June. If the insurance company used SCD Type 1 (overwrite), all historical claims made by this customer in January in NY would be incorrectly re-attributed to Miami's risk pool, skewing historical actuarial models.
+  Technical Solution: Implementing SCD Type 2 created a new dimension version for Miami with `valid_from = '2026-06-01'`. Claims from January join to Version 1 (NY), while new claims join to Version 2 (Miami), preserving 100% historical risk calculation integrity.
+diagram:
+  type: "mermaid"
+  caption: "SCD Type 2 handles attribute updates by expiring the current active record (valid_to=NOW, is_current=False) and inserting a new version row with a new surrogate key."
+  mermaid: |
+    graph TD
+        subgraph Source_Event["Incoming Source Event"]
+            EV["Customer 101 Changed Address:<br/>New Address = 'Miami, FL'"]
+        end
+
+        subgraph Existing_Dimension_State["Dimension Table Prior to Update"]
+            V1["Surrogate Key: 5001<br/>Natural Key: 101<br/>Address: New York, NY<br/>ValidFrom: 2024-01-01<br/>ValidTo: 9999-12-31<br/>IsCurrent: TRUE"]
+        end
+
+        subgraph MERGE_Action["Atomic MERGE Transaction"]
+            EXPIRE["1. UPDATE Existing Version 1:<br/>Set ValidTo = 2026-06-01<br/>Set IsCurrent = FALSE"]
+            INSERT["2. INSERT New Version 2 Row:<br/>Surrogate Key: 8902 (New)<br/>Natural Key: 101<br/>Address: Miami, FL<br/>ValidFrom: 2026-06-01<br/>ValidTo: 9999-12-31<br/>IsCurrent: TRUE"]
+        end
+
+        subgraph Fact_Joins["Fact Table Point-in-Time Joins"]
+            F_Jan["Jan 2025 Order ($100)<br/>Joins to Surrogate Key 5001 (NY)"]
+            F_Jul["Jul 2026 Order ($250)<br/>Joins to Surrogate Key 8902 (Miami)"]
+        end
+
+        EV --> EXPIRE & INSERT
+        V1 --> EXPIRE
+        EXPIRE --> F_Jan
+        INSERT --> F_Jul
+
+        style Existing_Dimension_State fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style MERGE_Action fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Fact_Joins fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Always generate integer/UUID Surrogate Keys (`surrogate_key`) separate from business Natural Keys (`customer_id`)."
+  - "✔ Use standard timestamp boundaries (`valid_from` and `valid_to`) and boolean flags (`is_current`)."
+  - "✔ Set `valid_to` of active rows to a far-future date (e.g. `9999-12-31`) for simpler range queries."
+  - "✔ Use dbt snapshots (`dbt snapshot`) to automate SCD Type 2 dimension building."
+  - "✔ Join Fact tables to Dimension tables strictly using Surrogate Keys, never Natural Keys."
+commonMistakes:
+  - mistake: "Using Natural Keys (e.g. `customer_id`) as the primary join key between Fact and SCD Type 2 Dimension tables."
+    whyIncorrect: "Natural keys match ALL historical versions of a customer, creating duplicate rows during fact joins. Only Surrogate Keys isolate the specific historical version."
+  - mistake: "Using NULL for the active record's `valid_to` column."
+    whyIncorrect: "Using NULL requires complex `WHERE valid_to IS NULL OR valid_to > timestamp` filter logic, preventing index usage."
+  - mistake: "Using SCD Type 1 for financial or compliance data attributes."
+    whyIncorrect: "Overwriting old values destroys historical auditability and corrupts past financial reports."
+  - mistake: "Failing to handle out-of-order event ingestion."
+    whyIncorrect: "Ingesting a delayed past event without adjusting valid date ranges corrupts historical timeline continuity."
+performanceTips:
+  - "Use integer Surrogate Keys (`INT` or `BIGINT`) to minimize fact table join storage footprint."
+  - "Cluster or partition dimension tables by `is_current` and `natural_key` for fast lookup performance."
+  - "Leverage dbt Snapshot strategy (`check` or `timestamp`) for automated incremental change detection."
+  - "Maintain a separate Current Dimension View (`WHERE is_current = TRUE`) for standard non-historical reporting queries."
+interviewQuestions:
+  - level: "Beginner"
+    question: "Compare SCD Type 1, SCD Type 2, and SCD Type 3. When should you use each?"
+    whyInterviewersAsk: "Tests fundamental knowledge of Kimball dimensional modeling and historical change tracking strategies."
+    answer: |
+      Start with a direct comparison matrix of all three types before giving recommendations.
+
+      1) **SCD Type 1 (Overwrite)**: Overwrites existing attribute values directly. No history is kept. Use when correcting spelling typos or tracking non-critical attributes where history is irrelevant.
+      2) **SCD Type 2 (Add New Row)**: Inserts a new row for every attribute change with a new surrogate key, `valid_from`, `valid_to`, and `is_current` flag. Preserves full unlimited history. **Use for core enterprise dimensions** (e.g. customer address, employee title, pricing risk tiers) where historical transaction auditing is mandatory.
+      3) **SCD Type 3 (Add New Column)**: Adds a `previous_attribute` column to store only the immediate past value. Preserves limited 1-level history. Use when only comparing current vs prior state (e.g., `current_sales_region` vs `previous_sales_region`).
+
+      Conclude by emphasizing: 'SCD Type 2 is the gold standard in enterprise data warehousing because it preserves exact point-in-time truth.'
+    candidateMistakes: "Failing to explain surrogate keys or timestamp boundaries in SCD Type 2."
+    followUpQuestions:
+      - "Why are surrogate keys mandatory for SCD Type 2 tables?"
+      - "What happens if you use SCD Type 1 on a customer address table?"
+    tips: "Contrast: Type 1 = Overwrite, Type 2 = New Row (Full History), Type 3 = New Column (1-level History)."
+
+  - level: "Intermediate"
+    question: "Why MUST Fact tables join to SCD Type 2 Dimension tables using Surrogate Keys instead of Natural Keys?"
+    whyInterviewersAsk: "Evaluates candidate understanding of relational integrity, point-in-time join accuracy, and fan-out duplicate prevention in dimensional data warehouses."
+    answer: |
+      Structure your answer by explaining what happens during a join with Natural Keys vs. Surrogate Keys.
+
+      In an SCD Type 2 dimension, a single business entity (e.g. `customer_id = 101`) has **multiple rows** in the dimension table—one for each historical version.
+
+      If a Fact table joins to the Dimension using the **Natural Key** (`customer_id`):
+      - The single transaction row will join to ALL historical rows for customer 101 in the dimension, causing severe **join fan-out (duplicate output rows)** and multiplying transaction totals.
+
+      If a Fact table joins using the **Surrogate Key** (`customer_skey`):
+      - Each transaction record stores the specific `surrogate_key` corresponding to the exact dimension version active at the transaction timestamp. The join yields exactly **1 matching row**, preserving point-in-time attribute accuracy.
+
+      Conclude by stating: 'Surrogate keys decouple business keys from database identity, guaranteeing 1-to-1 join integrity in dimensional models.'
+    candidateMistakes: "Claiming natural keys work fine if you filter by `is_current=true`, ignoring historical point-in-time fact joins."
+    followUpQuestions:
+      - "How does an ETL pipeline determine the correct surrogate key when loading fact rows?"
+      - "What is a Late-Arriving Fact and how does it affect surrogate key lookup?"
+    tips: "Explain Join Fan-Out (duplication) with Natural Keys vs 1-to-1 Point-in-Time precision with Surrogate Keys."
+
+  - level: "Senior"
+    question: "Scenario: An automated pipeline ingests 10 million daily customer updates. How do you design an scalable, idempotent SCD Type 2 pipeline in dbt or Spark without performance degradation?"
+    whyInterviewersAsk: "Tests senior-level data engineering architecture for high-volume incremental MERGE operations, out-of-order event handling, and dbt snapshot optimizations."
+    answer: |
+      Answer using an end-to-end design blueprint covering change detection, atomic MERGE patterns, and dbt snapshot configuration.
+
+      First, detail **Change Detection Optimization**:
+      Avoid full table scans by comparing incoming updates against only the active dimension records (`WHERE is_current = TRUE`). Compute MD5/SHA256 row hashes (`hash(address, phone, tier)`) to detect actual attribute drift instantly.
+
+      Second, detail the **Idempotent MERGE Strategy**:
+      Execute a multi-part atomic `MERGE INTO` (or `dbt snapshot`):
+      1) **Stage 1 (Expire)**: Match active dimension rows on `natural_key` where hash differs; update `valid_to = event_time` and `is_current = FALSE`.
+      2) **Stage 2 (Insert)**: Insert new version rows with fresh UUID/Surrogate Keys, `valid_from = event_time`, `valid_to = '9999-12-31'`, and `is_current = TRUE`.
+
+      Third, detail **Handling Out-Of-Order Events**:
+      If an event arrives with an older timestamp than `valid_from`, insert it into the historical date gap by splitting the existing historical record bounds (`valid_from`/`valid_to`), maintaining continuous timeline integrity.
+
+      Conclude with the result: 'Using hash comparisons and dbt snapshots processed 10M updates in 4 minutes while guaranteeing complete idempotency.'
+    candidateMistakes: "Failing to use row hashing, or neglecting out-of-order event timeline repair."
+    followUpQuestions:
+      - "How does dbt snapshot handle change detection under the hood?"
+      - "What are the performance implications of updating surrogate key indexes during high-volume MERGE operations?"
+    tips: "Structure around MD5 row hashing -> Atomic 2-step MERGE -> Out-of-order timeline repair."
 ---
-
-## Why It Matters
-
-When a customer moves from New York to California, updating their address in place breaks historical sales reports (past New York sales would incorrectly show as California sales). SCD techniques allow data engineers to control how historical attribute changes are preserved.
-
-## Key Takeaways
-
-- **SCD Type 0**: Fixed / Retain Original. Attributes never change (e.g., Original Registration Date).
-- **SCD Type 1**: Overwrite. Replaces old data with new data. No history is kept.
-- **SCD Type 2**: Add New Row. Creates a new record with `start_date`, `end_date`, and `is_current` flag. Preserves full historical context.
-- **SCD Type 3**: Add New Column. Stores previous value in a separate column (`previous_address`). Tracks limited history (typically 1 version back).
-
-## Real-World Example
-
-SCD Type 2 Schema for tracking customer location history:
-
-| customer_id | name | city | state | start_date | end_date | is_current |
-|---|---|---|---|---|---|---|
-| 101 | Alice | New York | NY | 2024-01-01 | 2025-06-30 | false |
-| 101 | Alice | Austin | TX | 2025-07-01 | 9999-12-31 | true |
-
-## Interview Question
-
-**Q:** How do you handle surrogate keys vs natural keys when implementing SCD Type 2?
-
-**A:** Natural keys (or business keys, like `customer_id = 101`) remain constant across multiple historical versions of a record. Because multiple rows exist for the same natural key in SCD Type 2, a **Surrogate Key** (e.g., an auto-incrementing integer or UUID like `customer_sk`) must be assigned as the unique primary key for each row. Fact tables must store the Surrogate Key to join with the exact historical dimension record active at the time the transaction took place.

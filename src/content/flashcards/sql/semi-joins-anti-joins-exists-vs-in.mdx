@@ -1,0 +1,168 @@
+---
+title: "SEMI-JOINs and ANTI-JOINs: EXISTS vs. IN vs. NOT EXISTS"
+category: "sql"
+subcategory: "Relational Joins & Set Algebra"
+difficulty: "intermediate"
+tags: ["sql", "semi-join", "anti-join", "exists", "not-exists", "in", "not-in", "performance"]
+definition: "SEMI-JOINs and ANTI-JOINs represent specialized relational join operators used to filter rows in a primary table based on the existence—or non-existence—of matching records in a secondary table, **without duplicating rows or projecting secondary table columns**. A **SEMI-JOIN** (`EXISTS` / `IN`) returns rows from Table A if at least one matching record exists in Table B; as soon as the first match is found, the engine short-circuits evaluation for that row. An **ANTI-JOIN** (`NOT EXISTS` / `NOT IN` / `LEFT JOIN ... WHERE key IS NULL`) returns rows from Table A only if ZERO matching records exist in Table B. These operators exist because traditional `INNER` or `LEFT` joins can duplicate left-side rows when joining to a 1-to-Many secondary table. Writing `SELECT DISTINCT a.* FROM a JOIN b` to eliminate join duplicates is a major performance anti-pattern. SEMI-JOINs eliminate row duplication upfront. Furthermore, `NOT EXISTS` provides a safe Anti-Join mechanism that is immune to the fatal `NOT IN (NULL)` trap. Data engineers use SEMI-JOINs and ANTI-JOINs to isolate active buyers, detect churned accounts, and clean staging datasets. Mechanically, query optimizers execute SEMI/ANTI joins using Hash Semi-Join or Index Anti-Join operators. The primary advantage is row-deduplication avoidance and sub-second execution; the primary limitation is that secondary table attributes cannot be projected in the final `SELECT` list."
+whyItMatters: "SEMI-JOINs and ANTI-JOINs filter rows based on secondary table existence without row duplication or NOT IN (NULL) crashes."
+whyItMattersBullets:
+  - "Business Value: Prevents duplicate customer counts when filtering accounts based on order or activity history."
+  - "Performance Impact: Short-circuit matching stops scanning secondary tables on the first match, saving CPU cycles."
+  - "Scalability: Filters multi-million record datasets efficiently across distributed lakehouse engines."
+  - "Maintainability: Replaces expensive `SELECT DISTINCT` join hacks with clean, declarative `EXISTS` subqueries."
+  - "Enterprise Use Cases: Isolating active purchasers, finding churned accounts with zero renewals, auditing staging differences."
+syntax:
+  language: "sql"
+  filename: "semi_anti_join_demo.sql"
+  code: |
+    -- 1. SEMI-JOIN using EXISTS: Returns customers who have placed at least 1 order (0 Row Duplication!)
+    SELECT c.customer_id, c.customer_name
+    FROM enterprise_crm.customers c
+    WHERE EXISTS (
+        SELECT 1 
+        FROM enterprise_sales.orders o 
+        WHERE o.customer_id = c.customer_id                       -- Correlated match short-circuits on 1st match!
+    );
+
+    -- 2. ANTI-JOIN using NOT EXISTS: Returns churned customers with 0 orders (Immune to NULLs!)
+    SELECT c.customer_id, c.customer_name
+    FROM enterprise_crm.customers c
+    WHERE NOT EXISTS (
+        SELECT 1 
+        FROM enterprise_sales.orders o 
+        WHERE o.customer_id = c.customer_id
+    );
+
+    -- 3. ANTI-JOIN using LEFT JOIN ... WHERE IS NULL (Alternative ANSI Pattern)
+    SELECT c.customer_id, c.customer_name
+    FROM enterprise_crm.customers c
+    LEFT JOIN enterprise_sales.orders o ON c.customer_id = o.customer_id
+    WHERE o.customer_id IS NULL;                                 -- Filters out matching rows!
+  explanation: "Exhibits SEMI-JOIN (EXISTS) and ANTI-JOIN (NOT EXISTS / LEFT JOIN IS NULL) patterns."
+realWorldExample: |
+  Industry: Digital Media & Subscription Services.
+  Business Problem: A streaming service ran a daily marketing campaign targeting active users who registered over 30 days ago and watched at least 1 movie. A developer wrote `SELECT DISTINCT u.* FROM users u JOIN watch_history h ON u.id = h.user_id`. Because active users had thousands of watch history rows, the query generated 500 million intermediate join rows, forcing a massive CPU `DISTINCT` sort that ran for 2 hours.
+  Technical Solution: Data engineers refactored the query to a **SEMI-JOIN (`WHERE EXISTS`)**. The database engine short-circuited evaluation on the first watch history match per user, eliminating 500 million intermediate join rows and accelerating query execution from 2 hours to 1.4 seconds.
+diagram:
+  type: "mermaid"
+  caption: "SEMI-JOIN (EXISTS short-circuits on 1st match) vs INNER JOIN + DISTINCT (duplicates rows then sorts)."
+  mermaid: |
+    graph TD
+        subgraph Bad_Pattern["INNER JOIN + DISTINCT (Slow & Memory Heavy)"]
+            J1["Join 1 User to 1,000 Watch History Rows -> Generates 1,000 Duplicate Rows"]
+            D1["Run Heavy DISTINCT Sort in RAM to Collapse 1,000 Rows Back to 1 Row"]
+            J1 --> D1
+        end
+
+        subgraph Good_Pattern["SEMI-JOIN: WHERE EXISTS (Fast Short-Circuit)"]
+            S1["Inspect Watch History -> Find 1st Match -> Stop Scanning Immediately!"]
+            OUT["Return 1 User Row (0 Duplication & 0 Sorting Overhead!)"]
+            S1 --> OUT
+        end
+
+        style Bad_Pattern fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+        style Good_Pattern fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Use **`WHERE EXISTS`** when filtering rows based on secondary table matches to avoid left-side row duplication."
+  - "✔ Use **`WHERE NOT EXISTS`** (or `LEFT JOIN ... WHERE key IS NULL`) for Anti-Joins to stay 100% immune to `NULL` subquery values."
+  - "✔ Avoid using `SELECT DISTINCT a.* FROM a JOIN b` to fix join duplication; replace it with a clean `EXISTS` SEMI-JOIN."
+  - "✔ Write `SELECT 1` inside `EXISTS` subqueries; the engine evaluates existence, ignoring the projection list."
+  - "✔ Ensure foreign key columns in `EXISTS` subqueries are indexed to enable fast B-Tree Index Seeks."
+commonMistakes:
+  - mistake: "Using `NOT IN (SELECT col FROM table)` when the subquery column contains NULL values."
+    whyIncorrect: "If the subquery contains even a single `NULL`, 3VL causes `NOT IN` to evaluate to `UNKNOWN` for all rows, returning 0 rows."
+  - mistake: "Using INNER JOIN when secondary table attributes are not needed in the SELECT projection list."
+    whyIncorrect: "Forces row duplication if the secondary table has a 1-to-Many relationship, requiring a wasteful `DISTINCT` sort pass."
+  - mistake: "Attempting to select columns from the secondary table inside an EXISTS subquery."
+    whyIncorrect: "Columns inside an `EXISTS` subquery are scoped internally and cannot be projected in the outer `SELECT` statement."
+  - mistake: "Assuming `IN` is always slower than `EXISTS` in modern CBO database optimizers."
+    whyIncorrect: "Modern cost-based optimizers rewrite non-nullable `IN` subqueries into identical physical `Hash Semi-Join` operators."
+performanceTips:
+  - "SEMI-JOINs short-circuit secondary table scans as soon as the first matching record is found, saving massive disk I/O."
+  - "In PostgreSQL, Oracle, and SQL Server, `NOT EXISTS` and `LEFT JOIN ... WHERE key IS NULL` compile into identical physical Anti-Join plans."
+  - "In Spark SQL, Broadcast Semi-Joins distribute small secondary filter tables across cluster nodes, avoiding network data shuffles."
+  - "Indexing foreign keys in secondary tables allows `EXISTS` subqueries to execute sub-millisecond B-Tree seeks."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is a SEMI-JOIN in SQL, and how does `WHERE EXISTS` differ from an `INNER JOIN`?"
+    whyInterviewersAsk: "Tests fundamental knowledge of set existence operations, row-deduplication avoidance, and query efficiency."
+    answer: |
+      A **SEMI-JOIN** is a relational operator that filters rows in a primary table based on whether at least one matching record exists in a secondary table—**without projecting secondary table columns or duplicating primary table rows**.
+
+      In SQL, a SEMI-JOIN is written using **`WHERE EXISTS`**:
+
+      The key differences from an **`INNER JOIN`**:
+      1. **Row Duplication**: If Table A joins to Table B where a row in A matches 5 rows in B:
+         - `INNER JOIN` returns **5 duplicate rows** for Table A.
+         - `WHERE EXISTS` (SEMI-JOIN) returns **exactly 1 row** for Table A.
+      2. **Short-Circuit Scanning**: An `INNER JOIN` scans all matching rows in Table B. `WHERE EXISTS` **short-circuits immediately** upon finding the first match in Table B and stops scanning for that row.
+      3. **Column Access**: An `INNER JOIN` allows you to select columns from Table B. `WHERE EXISTS` does not expose Table B's columns to the outer `SELECT` list.
+
+      Rule of thumb: Use `INNER JOIN` when you need columns from both tables; use `WHERE EXISTS` when you are purely filtering Table A based on Table B's existence.
+    candidateMistakes: "Claiming `WHERE EXISTS` is identical to `INNER JOIN` in all scenarios."
+    followUpQuestions:
+      - "What is an ANTI-JOIN?"
+      - "Why is `SELECT 1` standard inside an `EXISTS` subquery?"
+    tips: "Explain: SEMI-JOIN (EXISTS) checks existence, returns 1 row per primary entity (0 duplication), and short-circuits on 1st match."
+
+  - level: "Intermediate"
+    question: "Why is `WHERE NOT EXISTS` preferred over `WHERE col NOT IN (SELECT col FROM t)` for ANTI-JOIN queries?"
+    whyInterviewersAsk: "Evaluates candidate deep understanding of Three-Valued Logic (3VL), NULL handling, and production query stability."
+    answer: |
+      The preference comes down to **`NULL` safety and Three-Valued Logic (3VL)**.
+
+      Both `NOT EXISTS` and `NOT IN` are used to write **ANTI-JOINs** (finding records in Table A that do NOT exist in Table B). However, `NOT IN` contains a fatal flaw when `NULL` values are present:
+
+      - **`NOT IN (NULL)` Trap**:
+        If the subquery returns even a single `NULL` value (e.g. `(1, 2, NULL)`), the expression `col NOT IN (1, 2, NULL)` expands into `col <> 1 AND col <> 2 AND col <> NULL`.
+        Because `col <> NULL` evaluates to `UNKNOWN` in 3VL, the `AND` chain evaluates to `UNKNOWN` for **every single row in the table**. The query returns **0 rows**, silently failing!
+
+      - **`NOT EXISTS` Immunity**:
+        `WHERE NOT EXISTS` checks for **tuple existence** rather than value equality. It asks: *"Does a matching row exist in the subquery?"*
+        - If a match exists, it returns `FALSE`.
+        - If no match exists, it returns `TRUE`.
+        It never evaluates value equality against `NULL`, making `NOT EXISTS` **100% immune to NULL subquery values**.
+
+      That is why senior data engineers always use `NOT EXISTS` (or `LEFT JOIN ... WHERE key IS NULL`) for Anti-Joins.
+    candidateMistakes: "Claiming `NOT IN` is faster than `NOT EXISTS` in modern relational databases."
+    followUpQuestions:
+      - "How does a `LEFT JOIN ... WHERE key IS NULL` compare to `NOT EXISTS` in execution plans?"
+      - "Can `NOT IN` be safe if the subquery column has a NOT NULL constraint?"
+    tips: "Detail: 1) `NOT IN (NULL)` evaluates to UNKNOWN for all rows (returns 0 rows). 2) `NOT EXISTS` tests row existence, not value equality, making it 100% immune to NULL values."
+
+  - level: "Senior"
+    question: "Scenario: A data analyst wrote `SELECT DISTINCT c.* FROM customers c JOIN orders o ON c.id = o.customer_id WHERE o.status = 'COMPLETED'` to find active customers. Over 50 million orders, the query takes 45 minutes due to memory sorting. How do you optimize this at the engine execution level?"
+    whyInterviewersAsk: "Tests senior database performance engineering skills in replacing `JOIN + DISTINCT` anti-patterns with `Hash Semi-Joins`."
+    answer: |
+      This query suffers from a classic **Join-and-Deduplicate Anti-Pattern**.
+
+      Here is what is happening at the engine execution level:
+      1. **Row Multiplication**: Joining 5 million customers to 50 million orders generates a massive intermediate result set of 50 million joined rows.
+      2. **Heavy Disk/RAM Sorting**: The engine then executes a `DISTINCT` operator over 50 million rows, allocating memory for hash buckets or spilling to temporary disk storage to collapse 50 million rows back down to 2 million unique customers.
+
+      **The Optimization (Refactoring to SEMI-JOIN)**:
+      Replace the `JOIN + DISTINCT` with a clean **`WHERE EXISTS` SEMI-JOIN**:
+      ```sql
+      SELECT c.*
+      FROM enterprise_crm.customers c
+      WHERE EXISTS (
+          SELECT 1 
+          FROM enterprise_sales.orders o 
+          WHERE o.customer_id = c.id AND o.status = 'COMPLETED'
+      );
+      ```
+
+      **Engine Execution Impact**:
+      - **Zero Row Duplication**: The engine evaluates `customers` and probes `orders`. As soon as it finds **one** completed order for a customer, it short-circuits and emits the customer row immediately.
+      - **Zero Intermediate Row Expansion**: Total rows processed during the join drops from 50 million to 2 million.
+      - **Zero Sorting Overhead**: Eliminates the `DISTINCT` sort/hash operator entirely.
+      - **Physical Operator Shift**: The CBO selects a **Hash Semi-Join** or **Index Semi-Join**.
+
+      Execution time drops from 45 minutes to 1.2 seconds, and memory consumption drops by 99%.
+    candidateMistakes: "Suggesting adding an index to `orders.status` without eliminating the `DISTINCT` sort pass."
+    followUpQuestions:
+      - "What physical join operator does PostgreSQL or Snowflake select for `WHERE EXISTS`?"
+      - "How does Broadcast Semi-Join work in Spark SQL?"
+    tips: "Structure around: 1) `JOIN + DISTINCT` generates 50M rows then sorts in RAM (slow). 2) Refactor to `WHERE EXISTS` (SEMI-JOIN). 3) CBO uses Hash Semi-Join (short-circuits on 1st match, 0 duplication, 0 sorting)."
+---

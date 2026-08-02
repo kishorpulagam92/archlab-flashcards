@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import matter from 'gray-matter';
-import type { Flashcard, FlashcardMeta, Difficulty, InterviewQuestion, Diagram, RelatedConcept, FlashcardReference } from '@/types';
+import type { Flashcard, FlashcardMeta, Difficulty, InterviewQuestion, InterviewQuestionTiered, Diagram, RelatedConcept, FlashcardReference } from '@/types';
 import { categories } from '@/config/categories';
 
 /** Content root directories (searches root /content/ and /src/content/flashcards/) */
@@ -114,13 +114,30 @@ export function getFlashcardContent(
           const interviewQuestion: InterviewQuestion = {
             question: data.interviewQuestion?.question ?? data.interview_question?.question ?? 'Key technical concept scenario',
             answer: data.interviewQuestion?.answer ?? data.interview_question?.answer ?? 'Comprehensive model answer',
+            tips: data.interviewQuestion?.tips ?? data.interview_question?.tips,
+            whyInterviewersAsk: data.interviewQuestion?.whyInterviewersAsk ?? data.interview_question?.why_interviewers_ask,
+            candidateMistakes: data.interviewQuestion?.candidateMistakes ?? data.interview_question?.candidate_mistakes,
+            followUpQuestions: data.interviewQuestion?.followUpQuestions ?? data.interview_question?.follow_up_questions,
           };
+
+          const rawQuestions = data.interviewQuestions ?? data.interview_questions ?? [interviewQuestion];
+          const interviewQuestions: InterviewQuestionTiered[] = rawQuestions.map((q: Record<string, unknown>) => ({
+            level: (q.level as 'Beginner' | 'Intermediate' | 'Senior') ?? 'Intermediate',
+            question: (q.question as string) ?? '',
+            answer: (q.answer as string) ?? '',
+            tips: (q.tips as string) ?? undefined,
+            whyInterviewersAsk: (q.whyInterviewersAsk ?? q.why_interviewers_ask) as string ?? undefined,
+            candidateMistakes: (q.candidateMistakes ?? q.candidate_mistakes) as string ?? undefined,
+            followUpQuestions: (q.followUpQuestions ?? q.follow_up_questions) as string[] ?? undefined,
+          }));
 
           const diagram: Diagram | undefined = data.diagram ? {
             url: data.diagram.url,
             alt: data.diagram.alt ?? meta.title,
             caption: data.diagram.caption,
             type: data.diagram.type ?? 'svg',
+            code: data.diagram.code,
+            mermaid: data.diagram.mermaid,
           } : undefined;
 
           const relatedConcepts: RelatedConcept[] = (data.relatedConcepts ?? data.related_concepts ?? []).map((rc: string | RelatedConcept) => {
@@ -143,8 +160,14 @@ export function getFlashcardContent(
             readingTime,
             definition: meta.definition,
             whyItMatters: meta.whyItMatters ?? '',
+            whyItMattersBullets: data.whyItMattersBullets ?? data.why_it_matters_bullets ?? [],
+            syntax: data.syntax,
             diagram,
             realWorldExample: data.realWorldExample ?? data.real_world_example ?? '',
+            bestPractices: data.bestPractices ?? data.best_practices ?? [],
+            commonMistakes: data.commonMistakes ?? data.common_mistakes ?? [],
+            performanceTips: data.performanceTips ?? data.performance_tips ?? [],
+            interviewQuestions,
             interviewQuestion,
             keyTakeaways: data.keyTakeaways ?? data.key_takeaways ?? [],
             relatedConcepts,

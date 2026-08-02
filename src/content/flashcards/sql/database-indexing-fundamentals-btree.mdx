@@ -1,0 +1,154 @@
+---
+title: "Database Indexing Fundamentals & B-Tree Indexes"
+category: "sql"
+subcategory: "Performance Tuning & Internals"
+difficulty: "intermediate"
+tags: ["sql", "indexing", "b-tree", "index-seek", "index-scan", "performance", "query-optimization"]
+definition: "A Database Index is a auxiliary data structure maintained by a relational database engine to accelerate data retrieval operations without scanning every physical row in a table. The **B-Tree (Balanced Tree)** index is the universal default indexing structure in relational databases (PostgreSQL, MySQL, Oracle, SQL Server). A B-Tree index maintains a multi-level self-balancing tree hierarchy consisting of a Root node, Intermediate branch nodes, and Leaf nodes stored in sorted key order. Indexes exist because scanning a multi-million row table sequentially ($O(N)$ Full Table Scan) is unacceptably slow for interactive applications. Data engineers and database developers create B-Tree indexes on primary keys, foreign keys, and frequently searched filter columns to achieve logarithmic search performance (O(log N) Index Seek). Mechanically, when a query filters on an indexed column (`WHERE id = 500`), the engine traverses the B-Tree from the Root node down to the matching Leaf node, retrieving the exact physical storage row pointer (RID or Heap TID). The primary advantage of B-Tree indexing is sub-millisecond point lookup speed; the primary limitation is write overhead, as every `INSERT`, `UPDATE`, and `DELETE` must update both the data table and all associated indexes."
+whyItMatters: "B-Tree indexes convert slow $O(N)$ full table scans into sub-millisecond O(log N) index seeks."
+whyItMattersBullets:
+  - "Business Value: Keeps user-facing web applications responsive by returning query results in milliseconds."
+  - "Performance Impact: Reduces disk block reads from 1,000,000 pages to 3-4 tree node lookups."
+  - "Scalability: Enables relational databases to serve thousands of concurrent queries over terabyte tables."
+  - "Maintainability: Replaces brute-force hardware scaling with elegant algorithmic indexing."
+  - "Enterprise Use Cases: Primary key lookups, foreign key join acceleration, date range filtering."
+syntax:
+  language: "sql"
+  filename: "btree_index_management.sql"
+  code: |
+    -- 1. Create Standard Single-Column B-Tree Index
+    CREATE INDEX idx_customers_email 
+    ON enterprise_crm.customers (email);
+
+    -- 2. Create Composite B-Tree Index (Adheres to Left-Prefix Rule)
+    CREATE INDEX idx_orders_customer_date 
+    ON enterprise_sales.orders (customer_id, order_date DESC);
+
+    -- 3. Query leveraging B-Tree Index Seek
+    SELECT order_id, total_amount
+    FROM enterprise_sales.orders
+    WHERE customer_id = 48201                          -- Matches Left Prefix!
+      AND order_date >= '2026-01-01';
+  explanation: "Creates single-column and composite B-Tree indexes, illustrating left-prefix matching for Index Seeks."
+realWorldExample: |
+  Industry: E-Commerce & Order Management.
+  Business Problem: A customer portal checkout search query (`SELECT * FROM orders WHERE customer_id = 8901`) took 14 seconds to load on a 100-million row table, causing customer drop-offs and API gateway timeouts.
+  Technical Solution: Creating a B-Tree index on `orders(customer_id)` allowed the database optimizer to replace a 14-second Full Table Scan (100M rows scanned) with a 2-millisecond B-Tree Index Seek (3 page reads), eliminating checkout timeouts.
+diagram:
+  type: "mermaid"
+  caption: "B-Tree Index Hierarchy: Root node -> Branch nodes -> Leaf nodes pointing to physical table Heap rows."
+  mermaid: |
+    graph TD
+        subgraph Root["Root Node (Key Range: 1 - 1000)"]
+            R["Root: [Keys 1-500 | Keys 501-1000]"]
+        end
+
+        subgraph Branch["Intermediate Branch Nodes"]
+            B1["Branch 1: [Keys 1-250 | Keys 251-500]"]
+            B2["Branch 2: [Keys 501-750 | Keys 751-1000]"]
+        end
+
+        subgraph Leaf["Leaf Nodes (Sorted Keys + Row Pointers)"]
+            L1["Leaf 1: [Key 100 -> RID]"]
+            L2["Leaf 2: [Key 482 -> RID]"]
+        end
+
+        subgraph Heap["Table Heap Storage"]
+            DATA["Physical Row Data Page"]
+        end
+
+        R --> B1 & B2
+        B1 --> L1 & L2
+        L2 -- "Point Lookup (RID)" --> DATA
+
+        style Root fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Branch fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Leaf fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Index all Foreign Key columns to prevent full table locks and speed up relational join operations."
+  - "✔ Index high-cardinality filter columns used frequently in `WHERE`, `JOIN`, and `ORDER BY` clauses."
+  - "✔ Order Composite Index columns by most selective column first (or left-to-right based on common query patterns)."
+  - "✔ Audit and drop unused or duplicate indexes to minimize `INSERT`/`UPDATE` write latency."
+  - "✔ Keep index key columns unwrapped (SARGable) in `WHERE` clauses to enable B-Tree Index Seeks."
+commonMistakes:
+  - mistake: "Creating an index on every single column in a table."
+    whyIncorrect: "Over-indexing degrades `INSERT`, `UPDATE`, and `DELETE` performance significantly because every write must update all indexes."
+  - mistake: "Indexing low-cardinality columns like `gender` or `is_active` (e.g. 2 distinct values)."
+    whyIncorrect: "The optimizer ignores indexes on low-cardinality columns, choosing a Full Table Scan because seeking thousands of matching leaf pointers is slower."
+  - mistake: "Wrapping an indexed column in a function inside WHERE (e.g. `WHERE LOWER(email) = 'user@gmail.com'`)."
+    whyIncorrect: "Function wrapping suppresses index usage (Non-SARGable), forcing a Full Table Scan."
+  - mistake: "Expecting a Composite Index `(A, B)` to speed up queries filtering ONLY on column `B`."
+    whyIncorrect: "Violates the Left-Prefix Rule; B-Tree composite indexes require filtering on the leading column `A`."
+performanceTips:
+  - "B-Tree Index Seeks traverse O(log N) levels, requiring only 3 to 4 disk page reads even on a 100-million row table."
+  - "Use Expression Indexes (e.g. `CREATE INDEX ON table (LOWER(email))`) if queries MUST filter on case-insensitive strings."
+  - "Monitor index usage via `pg_stat_user_indexes` (PostgreSQL) or `sys.dm_db_index_usage_stats` (SQL Server)."
+  - "Rebuild or reorganize fragmented indexes after massive bulk data delete operations."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is a B-Tree Index in SQL, and how does an Index Seek differ from an Index Scan?"
+    whyInterviewersAsk: "Tests foundational understanding of database index structures, tree traversal algorithms, and execution plan operators."
+    answer: |
+      Start with a direct definition of B-Tree indexing before contrasting Seek vs. Scan.
+
+      A **B-Tree (Balanced Tree)** index is a self-balancing search tree data structure that stores key values in sorted order, allowing logarithmic $O(\log N)$ time complexity for searches, insertions, and deletions.
+
+      In an interview, contrast an **Index Seek** vs. an **Index Scan**:
+      - **Index Seek (Optimal)**: The database engine uses the B-Tree root-to-leaf node structure to jump **directly** to specific matching key values (logarithmic $O(\log N)$ traversal). It reads only a few tree pages to fetch target rows.
+      - **Index Scan**: The engine reads **every leaf node in the index sequentially from start to finish** ($O(N)$ sequential scan). It occurs when no selective filter exists or when scanning a non-leading composite index column.
+
+      Conclude by stating: 'Index Seeks represent fast, highly selective point lookups; Index Scans inspect the whole index.'
+    candidateMistakes: "Thinking Index Scan means a fast point lookup, or confusing Index Scan with Full Table Scan."
+    followUpQuestions:
+      - "What is a Full Table Scan (Sequential Scan)?"
+      - "Why does a B-Tree index have O(log N) search complexity?"
+    tips: "Explain: Index Seek = Direct jump to specific key via B-Tree nodes (fast); Index Scan = Reading all leaf nodes sequentially."
+
+  - level: "Intermediate"
+    question: "Explain the Left-Prefix Rule for Composite B-Tree Indexes `(colA, colB, colC)`. Which queries can use this index?"
+    whyInterviewersAsk: "Evaluates candidate mastery of multi-column composite index mechanics, column ordering rules, and query predicate matching."
+    answer: |
+      Structure your answer around how B-Tree composite keys are sorted in memory (left-to-right priority).
+
+      A Composite B-Tree Index on `(colA, colB, colC)` sorts index keys **first by `colA`**, then by `colB` within matching `colA` values, and finally by `colC`.
+
+      Explain the **Left-Prefix Rule** in an interview:
+      To perform a fast **Index Seek**, a query's `WHERE` clause MUST filter on a contiguous prefix of columns starting from the leftmost column (`colA`):
+
+      - **CAN Use Index Seek**:
+        - `WHERE colA = 'X'` (Matches left prefix `colA`)
+        - `WHERE colA = 'X' AND colB = 'Y'` (Matches prefix `colA, colB`)
+        - `WHERE colA = 'X' AND colB = 'Y' AND colC = 'Z'` (Matches full prefix)
+      - **CANNOT Use Index Seek** (Forces Full Index/Table Scan):
+        - `WHERE colB = 'Y'` (Missing leading `colA`)
+        - `WHERE colC = 'Z'` (Missing leading `colA`)
+        - `WHERE colB = 'Y' AND colC = 'Z'` (Missing leading `colA`)
+
+      Conclude with column ordering advice: 'Place the most frequently filtered or most selective column as the first (leftmost) position in a composite index.'
+    candidateMistakes: "Thinking an index on (colA, colB) speeds up queries filtering ONLY on colB."
+    followUpQuestions:
+      - "What happens if a query filters on `colA` and `colC`, but skips `colB`?"
+      - "How does Index Skip Scan work in Oracle/MySQL 8?"
+    tips: "Detail: Composite keys are sorted left-to-right. Must filter on contiguous left prefix (colA...) to Seek."
+
+  - level: "Senior"
+    question: "Scenario: An OLTP table with 50 million rows receives 5,000 write operations per second. Adding 3 new indexes caused severe write latency spikes and database CPU exhaustion. How do you resolve this?"
+    whyInterviewersAsk: "Tests senior database performance engineering capabilities, write-amplification trade-offs, index overhead auditing, and partial/covering index refactoring."
+    answer: |
+      Answer using an audit and optimization strategy focused on Write Amplification, Unused Index Pruning, and Covering/Partial Indexing.
+
+      First, outline **Root-Cause Analysis**:
+      Every B-Tree index added to an OLTP table creates **Write Amplification**. For every `INSERT` or `DELETE`, the engine must update physical data pages AND update all $N$ B-Tree indexes on disk. For `UPDATE` operations, modifying an indexed column forces an index key deletion and re-insertion. 10 indexes on 5,000 writes/sec equates to 50,000 index modifications per second!
+
+      Second, detail the **Remediation & Refactoring Strategy**:
+      1) **Audit Index Usage**: Query system stats (`pg_stat_user_indexes`) to identify unused or redundant indexes (`idx_colA` is redundant if `idx_colA_colB` exists). Drop zero-scan indexes immediately.
+      2) **Refactor to Covering Indexes (`INCLUDE`)**: Instead of creating separate indexes, add non-key payload columns to the `INCLUDE` clause of existing indexes (`CREATE INDEX ON orders(cust_id) INCLUDE (status, total)`). This avoids B-Tree key sorting overhead for included columns while serving Index-Only Scans.
+      3) **Use Partial Indexes**: If queries filter specific sub-populations (e.g. `WHERE status = 'UNFULFILLED'`), replace full-table indexes with Partial Indexes (`WHERE status = 'UNFULFILLED'`), cutting index write overhead by 95%.
+
+      Conclude by demonstrating the result: 'Dropping redundant indexes and converting full indexes to Partial/Covering indexes reduced write amplification by 70%, stabilizing database CPU below 40%.'
+    candidateMistakes: "Suggesting increasing CPU hardware without auditing write amplification and dropping unused indexes."
+    followUpQuestions:
+      - "What is an Index-Only Scan and how do INCLUDE columns enable it?"
+      - "How do Partial Indexes reduce write amplification?"
+    tips: "Structure around: Write Amplification root cause -> Audit & drop unused indexes -> Refactor to Partial (WHERE) and Covering (INCLUDE) indexes."
+---

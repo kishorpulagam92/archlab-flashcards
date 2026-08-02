@@ -1,0 +1,157 @@
+---
+title: "SQL Security: Row-Level Security (RLS) & Column Dynamic Data Masking"
+category: "sql"
+subcategory: "Security & Governance"
+difficulty: "advanced"
+tags: ["sql", "security", "row-level-security", "rls", "column-masking", "data-governance", "rbac"]
+definition: "Row-Level Security (RLS) and Dynamic Column Data Masking are database-native security controls used to enforce fine-grained access policies on database tables based on execution context (user identity, role, or session attributes). **Row-Level Security (RLS)** transparently appends security filter predicates to every incoming query (`WHERE tenant_id = SESSION_USER`), restricting WHICH ROWS a user can read or modify. **Dynamic Column Data Masking** obfuscates sensitive column values (such as Credit Card numbers, Social Security Numbers, or PII email addresses) at query execution time (`'XXXX-XXXX-XXXX-1234'`) for unauthorized roles while preserving raw unmasked values for privileged administrators. These security mechanisms exist to enforce Least Privilege Access, multi-tenant isolation, and regulatory compliance (GDPR, HIPAA, PCI-DSS) directly at the database engine level, eliminating reliance on vulnerable application-level filtering. Data engineers and DBAs configure RLS and Data Masking in PostgreSQL, Snowflake, SQL Server, and BigQuery. Mechanically, the query engine rewrites incoming logical execution trees to inject RLS security predicates and masking functions before plan compilation. The primary advantage is centralized data security across all application connections; the primary limitation is performance overhead if RLS predicate functions are non-SARGable."
+whyItMatters: "Enforcing RLS and Dynamic Data Masking directly at the database engine level guarantees multi-tenant isolation and regulatory compliance."
+whyItMattersBullets:
+  - "Business Value: Prevents catastrophic data breaches and multi-million dollar GDPR/HIPAA compliance fines."
+  - "Performance Impact: Native RLS security filters evaluate efficiently within standard B-Tree index scans."
+  - "Scalability: Secures multi-tenant SaaS databases across millions of users without duplicating tables."
+  - "Maintainability: Centralizes security rules in version-controlled database policies rather than fragmented app code."
+  - "Enterprise Use Cases: Multi-tenant SaaS tenant isolation, PII credit card masking, healthcare patient data HIPAA protection."
+syntax:
+  language: "sql"
+  filename: "rls_masking_policy.sql"
+  code: |
+    -- 1. PostgreSQL Row-Level Security (RLS) Policy Setup
+    ALTER TABLE enterprise_crm.customers ENABLE ROW LEVEL SECURITY;
+
+    -- Create RLS Policy: Users can see ONLY customers in their assigned region!
+    CREATE POLICY tenant_region_isolation_policy 
+    ON enterprise_crm.customers
+    FOR SELECT
+    USING (region = CURRENT_SETTING('app.current_user_region')); -- Injects security filter automatically!
+
+    -- 2. Snowflake Dynamic Column Data Masking Policy
+    CREATE MASKING POLICY enterprise_gov.ssn_mask AS (val VARCHAR) RETURNS VARCHAR ->
+        CASE 
+            WHEN CURRENT_ROLE() IN ('COMPLIANCE_OFFICER', 'ACCOUNTING_ADMIN') THEN val
+            ELSE 'XXX-XX-' || RIGHT(val, 4)                           -- Mask PII for standard roles!
+        END;
+
+    -- Apply Masking Policy to SSN column
+    ALTER TABLE enterprise_hr.employees ALTER COLUMN ssn SET MASKING POLICY enterprise_gov.ssn_mask;
+  explanation: "Creates PostgreSQL Row-Level Security policy for region isolation and Snowflake dynamic SSN data masking."
+realWorldExample: |
+  Industry: Healthcare & Patient Portal Systems.
+  Business Problem: A healthcare application allowed doctors to view patient records. A bug in the application API layer omitted the `WHERE doctor_id = 101` filter, allowing a doctor to view patient medical histories across the entire hospital system, triggering a severe HIPAA violation.
+  Technical Solution: Enabling **Row-Level Security (RLS)** at the database engine level enforced `USING (assigned_doctor_id = CURRENT_USER)`. Even when application developers accidentally omitted `WHERE` filters, the database engine automatically injected the security predicate, guaranteeing 100% HIPAA compliance.
+diagram:
+  type: "mermaid"
+  caption: "Database Engine Security Rewriting: RLS injects row filters; Dynamic Masking obfuscates column attributes based on Role."
+  mermaid: |
+    graph TD
+        subgraph App_Query["Incoming Application Query"]
+            Q["SELECT * FROM customers"]
+        end
+
+        subgraph Security_Engine["Database Engine Security Rewriter"]
+            RLS["Inject RLS Predicate:<br/>WHERE tenant_id = SESSION_USER"]
+            MASK["Apply Column Masking Policy:<br/>IF Role != Admin THEN 'XXX-XX-1234'"]
+        end
+
+        subgraph Execution["Physical Execution"]
+            OUT["Filtered & Masked Result Set"]
+        end
+
+        Q --> RLS --> MASK --> OUT
+
+        style App_Query fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Security_Engine fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Execution fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Enforce RLS and Data Masking at the database engine level rather than relying solely on application-level filtering."
+  - "✔ Keep RLS security policy predicates simple and SARGable (`tenant_id = CURRENT_USER`) to leverage B-Tree index lookups."
+  - "✔ Test RLS policies thoroughly using `SET ROLE` or `SET SESSION AUTHORIZATION` during CI/CD test automation."
+  - "✔ Mask PII attributes (SSN, Credit Cards, Emails) by default for non-administrative analytics roles."
+  - "✔ Combine RLS policies with `FORCE ROW LEVEL SECURITY` in PostgreSQL to ensure table owners are also bound by security rules."
+commonMistakes:
+  - mistake: "Relying on application-level `WHERE tenant_id = X` filters instead of database-native RLS."
+    whyIncorrect: "A single developer oversight or raw database connection bypassing the app leaks all tenant data across the database."
+  - mistake: "Writing complex subqueries inside RLS policy expressions."
+    whyIncorrect: "Executes the subquery for every single row in the main query, severely degrading query performance."
+  - mistake: "Storing raw unmasked PII data in public analytics data marts."
+    whyIncorrect: "Violates GDPR, HIPAA, and PCI-DSS compliance, exposing sensitive data to analytics BI users."
+  - mistake: "Forgetting that database superusers (e.g. `postgres`, `sa`) bypass RLS policies by default."
+    whyIncorrect: "Applications connecting as DB superuser bypass RLS policies completely, negating security benefits."
+performanceTips:
+  - "Database engines rewrite RLS queries during logical parsing, allowing the CBO to optimize injected security predicates with B-Tree indexes."
+  - "In PostgreSQL, index RLS security columns (`CREATE INDEX ON customers (tenant_id)`)."
+  - "Snowflake Dynamic Data Masking operates in-memory during vector projection, incurring zero storage duplication costs."
+  - "Use `pg_has_role()` or session variables for fast role-checking inside RLS policies."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is Row-Level Security (RLS) in SQL, and how does it differ from traditional GRANT / REVOKE table permissions?"
+    whyInterviewersAsk: "Tests fundamental database security concepts, fine-grained access control, and row-level vs table-level permissions."
+    answer: |
+      Start with a direct structural contrast of table-level vs row-level access control.
+
+      - **Traditional GRANT / REVOKE Permissions**: Operates at the **Table level** or **Column level**. A user either has permission to query the ENTIRE `customers` table or NO permission at all.
+      - **Row-Level Security (RLS)**: Operates at the **Individual Row level**. It transparently appends security filter predicates (`WHERE tenant_id = SESSION_USER`) to every query executed by a user, restricting WHICH specific rows that user is allowed to view or modify.
+
+      In an interview, provide a SaaS multi-tenant example:
+      'With traditional `GRANT`, Tenant A and Tenant B would need separate physical tables. With `RLS`, Tenant A and Tenant B query the exact same `customers` table, but RLS automatically filters rows so Tenant A sees ONLY Tenant A's rows.'
+    candidateMistakes: "Thinking RLS requires creating separate physical tables for every user."
+    followUpQuestions:
+      - "What PostgreSQL command enables RLS on a table?"
+      - "What happens if a query omits the WHERE tenant_id clause when RLS is active?"
+    tips: "Explain: GRANT/REVOKE = All-or-nothing table access. RLS = Transparent row-by-row filtering (WHERE tenant_id = SESSION_USER)."
+
+  - level: "Intermediate"
+    question: "How does Dynamic Column Data Masking work in Snowflake / SQL Server, and why is it superior to copying masked data into separate tables?"
+    whyInterviewersAsk: "Evaluates candidate knowledge of dynamic data obfuscation, role-based masking policies, and storage efficiency."
+    answer: |
+      Structure your answer around **Dynamic Query-Time Evaluation** and **Zero-Storage Duplication**.
+
+      1) **How Dynamic Column Data Masking Works**:
+         - A Data Masking Policy is attached directly to a sensitive column (e.g. `ssn` or `credit_card`).
+         - When a query executes, the engine inspects the executing user's **Role (`CURRENT_ROLE()`)**:
+           - If the user is an **Authorized Admin** (e.g., `HR_PAYROLL`), the engine returns the **raw unmasked value** (`123-45-6789`).
+           - If the user is an **Unauthorized User** (e.g., `ANALYTICS_USER`), the engine dynamically obfuscates the string at runtime (`XXX-XX-6789`).
+
+      2) **Why It Is Superior to Static Masked Tables**:
+         - **Zero Storage Overhead**: Eliminates the need to duplicate multi-terabyte tables into separate 'masked' and 'unmasked' table copies.
+         - **Real-Time Consistency**: Both admins and analytics users query the exact same single source of truth table.
+         - **Centralized Governance**: Updating a single masking policy instantly updates security across all queries and views.
+
+      Conclude by stating: 'Dynamic Data Masking provides role-based PII obfuscation at query time without storage duplication.'
+    candidateMistakes: "Believing Data Masking encrypts the data on disk permanently."
+    followUpQuestions:
+      - "Does Dynamic Data Masking alter the physical data stored on disk?"
+      - "How do you handle data masking for numerical metrics like salary?"
+    tips: "Detail: Masking evaluates at query time based on user role (Admins see raw, Analysts see 'XXX-XX-1234'). Zero storage duplication."
+
+  - level: "Senior"
+    question: "Scenario: An enterprise SaaS company running a 100-tenant PostgreSQL database enabled RLS. Queries that ran in 5ms are now taking 12 seconds due to non-SARGable RLS security policy functions. How do you diagnose and optimize it?"
+    whyInterviewersAsk: "Tests senior-level performance engineering skills in diagnosing RLS execution plan rewriting, function wrapping in security policies, and SARGable policy optimization."
+    answer: |
+      Answer using a diagnostic and optimization strategy covering Plan Rewriting, Function Inlining, and B-Tree Indexing.
+
+      First, outline **Root-Cause Analysis**:
+      Running `EXPLAIN ANALYZE` on an RLS-enabled table reveals how the database engine rewrote the query.
+      - *The Culprit*: The RLS policy used a non-SARGable custom function: `CREATE POLICY p ON orders USING (check_tenant_access(tenant_id))`.
+      - Because `check_tenant_access()` is a procedural PL/pgSQL function, the engine executed the function **for every single row (RBAR processing)**, preventing B-Tree Index Seeks and forcing a 100% Full Table Scan.
+
+      Second, detail the **Optimization Plan**:
+      1) **Rewrite RLS Policy to Pure SARGable Expressions**:
+         Replace custom procedural functions with lightweight built-in session settings:
+         ```sql
+         CREATE POLICY tenant_isolation_policy ON orders
+         FOR ALL
+         USING (tenant_id = NULLIF(CURRENT_SETTING('app.current_tenant_id', true), '')::INT);
+         ```
+      2) **Create Index on RLS Security Columns**:
+         Create a B-Tree index directly on the RLS predicate column: `CREATE INDEX idx_orders_tenant ON orders (tenant_id);`.
+      3) **Mark Helper Functions as `STRICT` and `LEAKPROOF`**:
+         If helper functions MUST be used, declare them as `IMMUTABLE` and `LEAKPROOF` to allow the optimizer to push security filters down into index scans.
+
+      Conclude by demonstrating the result: 'Rewriting the RLS policy to a SARGable session variable comparison restored B-Tree index seeks, dropping execution times from 12 seconds to 4 milliseconds.'
+    candidateMistakes: "Disabling RLS entirely or failing to realize that wrapping policy columns in custom functions breaks index usage."
+    followUpQuestions:
+      - "What does the `LEAKPROOF` attribute mean for functions in PostgreSQL security policies?"
+      - "How does `FORCE ROW LEVEL SECURITY` prevent table owners from bypassing policies?"
+    tips: "Structure around: 1) Identify procedural function in policy (`check_tenant(id)`) causing RBAR scan -> 2) Rewrite policy to SARGable session variable (`tenant_id = CURRENT_SETTING(...)`) -> 3) Add B-Tree index on `tenant_id`."
+---

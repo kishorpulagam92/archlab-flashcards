@@ -1,0 +1,181 @@
+---
+title: "Time-Series Analysis: Gap-Filling & Islands and Gaps Problems"
+category: "sql"
+subcategory: "Analytical Processing & Windowing"
+difficulty: "intermediate"
+tags: ["sql", "time-series", "gap-filling", "islands-and-gaps", "window-functions", "lead-lag", "analytics"]
+definition: "Time-Series Gap-Filling and the Islands-and-Gaps Problem represent classic advanced SQL analytical patterns used to process sequential time-series data. **Gap-Filling** is the technique of generating continuous date/time grids (via `CROSS JOIN` or `GENERATE_SERIES`) and outer-joining sparse event data to ensure every time bucket (day, hour, minute) appears in reports with zero or default values. The **Islands and Gaps Problem** involves inspecting sequence logs to identify contiguous ranges of consecutive records ('Islands') and missing range intervals ('Gaps'). These patterns exist because real-world telemetry logs, server uptime records, and transactional streams are inherently sparse—only recording events when changes occur. Data engineers use Gap-Filling to build continuous reporting charts for BI dashboards and Islands-and-Gaps techniques to calculate continuous server uptime SLA periods, user streak days, and equipment failure intervals. Mechanically, Islands-and-Gaps problems are solved using difference techniques: subtracting a dense `ROW_NUMBER()` sequence from a sequential value or date (`date - ROW_NUMBER()`), creating a constant group identifier for consecutive ranges. The primary advantage is advanced temporal analysis in pure SQL; the primary limitation is computational complexity on multi-billion row tables."
+whyItMatters: "Solving Islands and Gaps isolates contiguous uptime periods and user activity streaks in a single query pass."
+whyItMattersBullets:
+  - "Business Value: Calculates server SLA uptime percentages, customer subscription active periods, and daily activity streaks."
+  - "Performance Impact: Solves complex sequence grouping in pure set-based SQL without procedural loops."
+  - "Scalability: Processes continuous time-series event streams efficiently in cloud data warehouses."
+  - "Maintainability: Encapsulates complex sequence logic inside reusable analytical dbt data models."
+  - "Enterprise Use Cases: Server uptime SLA monitoring, user login streak tracking, inventory stockout interval detection."
+syntax:
+  language: "sql"
+  filename: "islands_and_gaps.sql"
+  code: |
+    -- Islands & Gaps Solution: Group Consecutive Daily Active Login Streaks
+    WITH SequentialDates AS (
+        SELECT 
+            user_id,
+            login_date,
+            -- Core Trick: Subtracting ROW_NUMBER() from date produces a CONSTANT date for consecutive sequences!
+            login_date - CAST(ROW_NUMBER() OVER(PARTITION BY user_id ORDER BY login_date) AS INT) AS island_group_id
+        FROM enterprise_crm.user_daily_logins
+    )
+    SELECT 
+        user_id,
+        MIN(login_date) AS streak_start_date,
+        MAX(login_date) AS streak_end_date,
+        COUNT(*) AS consecutive_streak_days
+    FROM SequentialDates
+    GROUP BY user_id, island_group_id                        -- Group by the constant island group ID!
+    HAVING COUNT(*) >= 3                                      -- Filter streaks of 3+ consecutive days
+    ORDER BY user_id, streak_start_date;
+  explanation: "Solves Islands and Gaps by subtracting ROW_NUMBER from login_date, creating a constant island_group_id for consecutive days."
+realWorldExample: |
+  Industry: Cloud Infrastructure & SLA Management.
+  Business Problem: A cloud provider needed to verify customer SLA compliance by identifying all contiguous periods when a virtual server was continuously 'ONLINE', as well as calculating the exact start and end timestamps of all outage 'Gaps'.
+  Technical Solution: Applying the `date - ROW_NUMBER()` Islands-and-Gaps pattern grouped 50 million heartbeats into contiguous online 'Islands' and downtime 'Gaps' in a single pass. SLA compliance reporting runtime dropped from 3 hours to 22 seconds.
+diagram:
+  type: "mermaid"
+  caption: "Islands and Gaps: Grouping consecutive active dates (Islands) and identifying missing date intervals (Gaps)."
+  mermaid: |
+    graph TD
+        subgraph Input_Time_Series["Raw Sparse Activity Logs"]
+            D1["Jan 1 (Active)"]
+            D2["Jan 2 (Active)"]
+            D3["Jan 3 (Active)"]
+            GAP["Jan 4 & Jan 5 (MISSING / GAP)"]
+            D6["Jan 6 (Active)"]
+            D7["Jan 7 (Active)"]
+        end
+
+        subgraph Island_Grouping["Islands and Gaps Pattern"]
+            ISLAND1["Island 1: Jan 1 to Jan 3 (Streak: 3 Days)"]
+            ISLAND2["Island 2: Jan 6 to Jan 7 (Streak: 2 Days)"]
+        end
+
+        D1 & D2 & D3 --> ISLAND1
+        D6 & D7 --> ISLAND2
+
+        style Input_Time_Series fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Island_Grouping fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+        style GAP fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Use the `date - ROW_NUMBER()` difference technique to solve consecutive date Islands-and-Gaps problems."
+  - "✔ Use `GENERATE_SERIES()` (Postgres) or `GENERATOR()` (Snowflake) to create continuous date grids for Gap-Filling."
+  - "✔ Use `LAG()` or `LEAD()` combined with `CASE WHEN` flags to identify transition boundaries for non-daily event logs."
+  - "✔ Deduplicate daily logs (`DISTINCT user_id, login_date`) BEFORE applying `ROW_NUMBER()` sequence subtraction."
+  - "✔ Always specify `PARTITION BY` on entity keys (e.g. `user_id`, `server_id`) when grouping sequence islands."
+commonMistakes:
+  - mistake: "Applying `ROW_NUMBER()` to time-series data containing duplicate records on the same day."
+    whyIncorrect: "Duplicate dates break the 1-to-1 sequence matching; you must deduplicate data (`DISTINCT`) prior to calculating `ROW_NUMBER()`."
+  - mistake: "Attempting to solve Islands and Gaps using procedural WHILE loops in SQL."
+    whyIncorrect: "Procedural loops in SQL execute at $O(N)$ query calls, taking hours compared to set-based window operations taking seconds."
+  - mistake: "Confusing Gap-Filling (generating missing rows) with Islands and Gaps (grouping consecutive existing rows)."
+    whyIncorrect: "Gap-Filling inserts missing grid rows using outer joins; Islands-and-Gaps groups existing contiguous records using sequence math."
+  - mistake: "Ignoring timezone boundaries when calculating date differences."
+    whyIncorrect: "Timezone shifts (DST) can cause timestamps to jump across midnight, breaking daily sequence streak calculations."
+performanceTips:
+  - "Deduplicating logs using a CTE before running `ROW_NUMBER()` drastically reduces window memory buffer size."
+  - "Set-based Islands-and-Gaps queries process in a single pass over sorted partition memory."
+  - "Index `(user_id, login_date)` to enable fast B-Tree Index Scans for time-series window sequence sorting."
+  - "In BigQuery and Snowflake, use `DATE_DIFF()` to perform date-arithmetic sequence subtractions."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the 'Islands and Gaps' problem in SQL, and what is a practical business example?"
+    whyInterviewersAsk: "Tests knowledge of advanced analytical SQL patterns, sequence grouping, and time-series problem-solving."
+    answer: |
+      Start with a direct definition of Islands, Gaps, and a concrete business use case.
+
+      - **The Islands and Gaps Problem**: A classic SQL analytical challenge of processing sequential data to identify contiguous ranges of consecutive records (**'Islands'**) and missing intervals of unrecorded time (**'Gaps'**).
+
+      In an interview, provide a clear business example:
+      'Consider a user login table:
+      - **Islands**: Finding all contiguous daily login streaks (e.g. User logged in Jan 1, Jan 2, Jan 3 -> 3-day island streak).
+      - **Gaps**: Finding periods of inactivity where the user did NOT log in (e.g. No login on Jan 4 & Jan 5 -> 2-day gap).'
+
+      Conclude by stating: 'Solving Islands and Gaps allows data engineers to measure server uptime SLAs, customer activity streaks, and inventory stockout durations in pure set-based SQL.'
+    candidateMistakes: "Confusing Islands and Gaps with simple GROUP BY date aggregations."
+    followUpQuestions:
+      - "What mathematical trick allows grouping consecutive dates together in SQL?"
+      - "How does Gap-Filling differ from Islands and Gaps?"
+    tips: "Explain: Islands = Contiguous ranges of consecutive active records; Gaps = Missing interval periods. Example: Active login streaks."
+
+  - level: "Intermediate"
+    question: "Explain the `date - ROW_NUMBER()` trick used to group consecutive dates in an Islands and Gaps query."
+    whyInterviewersAsk: "Evaluates candidate deep understanding of sequence offset mathematics and window function mechanics."
+    answer: |
+      Structure your answer by walking through a step-by-step mathematical example.
+
+      The core trick relies on the property that **if dates are consecutive, subtracting an increasing integer sequence (`ROW_NUMBER()`) yields a CONSTANT value**:
+
+      Walk through an example in an interview:
+      - Suppose a user logged in on `Jan 1`, `Jan 2`, `Jan 3` (Island 1), skipped Jan 4, and logged in on `Jan 5`, `Jan 6` (Island 2).
+
+      | Date | `ROW_NUMBER()` | `Date - ROW_NUMBER()` | Island Group |
+      | :--- | :--- | :--- | :--- |
+      | **Jan 1** | 1 | `Jan 1 - 1 day` = **Dec 31** | **Group A** |
+      | **Jan 2** | 2 | `Jan 2 - 2 days` = **Dec 31** | **Group A** |
+      | **Jan 3** | 3 | `Jan 3 - 3 days` = **Dec 31** | **Group A** |
+      | **Jan 5** | 4 | `Jan 5 - 4 days` = **Jan 1** | **Group B** |
+      | **Jan 6** | 5 | `Jan 6 - 5 days` = **Jan 1** | **Group B** |
+
+      Explain the result:
+      'Because `Date - ROW_NUMBER()` produces the exact same value (**Dec 31**) for Jan 1-3, we can simple `GROUP BY user_id, (Date - ROW_NUMBER())` to aggregate Island 1! When a gap occurs (Jan 4), the result jumps to **Jan 1**, forming Group B.'
+    candidateMistakes: "Failing to explain why the subtraction yields a constant value for consecutive dates."
+    followUpQuestions:
+      - "Why must data be deduplicated (`DISTINCT`) before applying ROW_NUMBER()?"
+      - "How do you calculate the start and end date of each island after grouping?"
+    tips: "Walk through table example: Date - ROW_NUMBER() yields a CONSTANT result for consecutive days, creating a unique group key for GROUP BY."
+
+  - level: "Senior"
+    question: "Scenario: A global IoT telemetry pipeline ingests 500 million sensor events daily. You must detect all sensor downtime 'Gaps' lasting > 15 minutes. How do you design an optimal SQL query?"
+    whyInterviewersAsk: "Tests senior analytical engineering capability in applying LAG() window functions, time delta threshold filtering, and large-scale time-series processing."
+    answer: |
+      Answer using an analytical window design (LAG Time Delta Calculation + Threshold Gap Filtering).
+
+      First, outline **Strategy for Detecting Gaps**:
+      For detecting missing interval 'Gaps' (rather than grouping consecutive 'Islands'), the `LAG()` window function is fundamentally faster and simpler than sequence subtraction.
+
+      Second, detail the **SQL Implementation**:
+      ```sql
+      WITH SensorEvents AS (
+          SELECT 
+              sensor_id,
+              event_timestamp,
+              LAG(event_timestamp) OVER (
+                  PARTITION BY sensor_id 
+                  ORDER BY event_timestamp
+              ) AS prev_event_timestamp
+          FROM enterprise_iot.sensor_telemetry
+      ),
+      DowntimeGaps AS (
+          SELECT 
+              sensor_id,
+              prev_event_timestamp AS gap_start_time,
+              event_timestamp AS gap_end_time,
+              DATEDIFF('minute', prev_event_timestamp, event_timestamp) AS downtime_minutes
+          FROM SensorEvents
+          WHERE prev_event_timestamp IS NOT NULL
+      )
+      SELECT *
+      FROM DowntimeGaps
+      WHERE downtime_minutes > 15
+      ORDER BY sensor_id, gap_start_time;
+      ```
+
+      Third, detail **Performance Optimization**:
+      - Ensure table is partitioned by `date` and clustered by `(sensor_id, event_timestamp)`.
+      - `LAG()` inspects memory buffers in a single sorted pass, avoiding expensive joins.
+
+      Conclude by demonstrating the result: 'Using `LAG()` to calculate inter-event deltas detected all sensor downtime gaps across 500 million events in under 45 seconds.'
+    candidateMistakes: "Attempting to use complex self-joins or cross-joins to find missing time gaps on 500M rows."
+    followUpQuestions:
+      - "Why is `LAG()` better than `CROSS JOIN` date grid filling for multi-million row gap detection?"
+      - "How do you handle open-ended downtime gaps where the sensor has not yet re-connected?"
+    tips: "Structure around: 1) Use LAG(event_timestamp) OVER (PARTITION BY sensor_id ORDER BY event_timestamp) -> 2) Calculate DATEDIFF in minutes -> 3) Filter WHERE downtime_minutes > 15."
+---

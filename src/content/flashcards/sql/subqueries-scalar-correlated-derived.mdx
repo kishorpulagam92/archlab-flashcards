@@ -1,0 +1,159 @@
+---
+title: "Subqueries: Scalar, Correlated, & Derived Tables"
+category: "sql"
+subcategory: "Subqueries, CTEs, & Modular SQL"
+difficulty: "intermediate"
+tags: ["sql", "subqueries", "scalar-subquery", "correlated-subquery", "derived-tables", "query-optimization", "performance"]
+definition: "Subqueries are nested SQL `SELECT` queries embedded within an outer query's `SELECT`, `FROM`, `WHERE`, or `HAVING` clauses. They fall into three primary categories: **Scalar Subqueries** (which return a single $1 \times 1$ cell value), **Multi-Row / Derived Tables** (which return an inline table expression in the `FROM` clause), and **Correlated Subqueries** (where the inner query references columns from the outer query, causing conceptual row-by-row re-evaluation). Subqueries exist because analytical queries frequently require evaluating intermediate benchmarks—such as filtering employees whose salary exceeds their department's average salary—before projecting final results. Data engineers use derived tables and CTEs to modularize multi-stage transformation logic. Mechanically, modern Cost-Based Optimizers (CBO) attempt to un-nest subqueries during compilation, flattening correlated subqueries into efficient physical **Hash Semi-Joins** or **Hash Anti-Joins**. The primary advantage of subqueries is inline modular expression without altering database schemas; the primary limitation is performance degradation when complex correlated subqueries fail to un-nest, forcing $O(N \times M)$ nested loop iterations."
+whyItMatters: "Understanding subquery types and optimizer un-nesting mechanics prevents slow $O(N \times M)$ correlated execution loops."
+whyItMattersBullets:
+  - "Business Value: Guarantees accurate relative benchmark reporting (e.g. comparing individual store metrics to regional averages)."
+  - "Performance Impact: Un-nesting correlated subqueries into Hash Joins accelerates execution from hours to seconds."
+  - "Scalability: Enables complex inline filtering across high-volume data lakehouses."
+  - "Maintainability: Modularizes query logic into structured inline derived tables."
+  - "Enterprise Use Cases: Filtering above-average performers, calculating percentage of total sales, inline data transformation."
+syntax:
+  language: "sql"
+  filename: "subqueries_demo.sql"
+  code: |
+    -- 1. SCALAR SUBQUERY (Returns single 1x1 value in WHERE clause)
+    SELECT employee_id, employee_name, salary
+    FROM enterprise_hr.employees
+    WHERE salary > (SELECT AVG(salary) FROM enterprise_hr.employees); -- Scalar 1x1 value comparison
+
+    -- 2. DERIVED TABLE (Subquery in FROM clause acting as inline view)
+    SELECT dept_summary.department_id, dept_summary.avg_salary
+    FROM (
+        SELECT department_id, AVG(salary) AS avg_salary
+        FROM enterprise_hr.employees
+        GROUP BY department_id
+    ) AS dept_summary
+    WHERE dept_summary.avg_salary > 75000.00;
+
+    -- 3. CORRELATED SUBQUERY (Inner query references outer row 'e.department_id')
+    SELECT e.employee_id, e.employee_name, e.salary, e.department_id
+    FROM enterprise_hr.employees e
+    WHERE e.salary > (
+        SELECT AVG(sub.salary)
+        FROM enterprise_hr.employees sub
+        WHERE sub.department_id = e.department_id                 -- Correlated outer reference!
+    );
+  explanation: "Exhibits Scalar Subqueries, Derived Tables in FROM, and Correlated Subqueries with outer references."
+realWorldExample: |
+  Industry: FinTech & Credit Card Fraud Detection.
+  Business Problem: A fraud detection system needed to identify transactions where a cardholder spent 5x more than their personal average historical transaction size. A developer wrote a correlated subquery in the `WHERE` clause without indexing `cardholder_id`. Over 10 million transactions, the engine executed the inner subquery 10 million separate times ($10M \times 10M$ operations), causing the real-time fraud pipeline to time out.
+  Technical Solution: Data engineers refactored the correlated subquery into a **Derived Table CTE pre-aggregation** joined back to the main table. Pre-aggregating average spend per cardholder reduced execution from 10 million inner subquery passes to a single Hash Join, dropping latency from 40 minutes to 800 milliseconds.
+diagram:
+  type: "mermaid"
+  caption: "Correlated Subquery (Evaluates inner query per outer row) vs Un-Nested Hash Join (Parallel pre-aggregation)."
+  mermaid: |
+    graph TD
+        subgraph Correlated_Loop["Correlated Subquery (Row-by-Row Execution)"]
+            O1["Outer Row 1"] --> IN1["Execute Subquery for Dept 1"]
+            O2["Outer Row 2"] --> IN2["Execute Subquery for Dept 1"]
+            O3["Outer Row 3"] --> IN3["Execute Subquery for Dept 2"]
+            NOTE1["Repeats Subquery Evaluation N Times (Slow O(N x M))"]
+        end
+
+        subgraph Hash_Unnest["Un-Nested Hash Join (Optimized CBO Execution)"]
+            PRE["Pre-Aggregate Dept Averages in RAM (1 Pass)"]
+            JOIN["Hash Join Outer Table to Dept Averages in O(N) Time"]
+            PRE --> JOIN
+        end
+
+        style Correlated_Loop fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+        style Hash_Unnest fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Use **Scalar Subqueries** when comparing individual row values against a single global benchmark (e.g. global average)."
+  - "✔ Ensure columns referenced in correlated subqueries are backed by B-Tree indexes to speed up inner evaluation passes."
+  - "✔ Prefer **Common Table Expressions (CTEs)** over deeply nested Derived Tables in `FROM` clauses for code readability."
+  - "✔ Verify via `EXPLAIN` that the database optimizer is successfully un-nesting correlated subqueries into Hash Semi-Joins."
+  - "✔ Replace correlated subqueries with Window Functions (`AVG(salary) OVER(PARTITION BY dept_id)`) where supported."
+commonMistakes:
+  - mistake: "Writing a Scalar Subquery that returns multiple rows."
+    whyIncorrect: "Throws a runtime error (`more than one row returned by a subquery used as an expression`) when evaluated against scalar operators like `=`."
+  - mistake: "Nesting derived tables 5 levels deep in the FROM clause."
+    whyIncorrect: "Creates unreadable 'spaghetti code' that is difficult to debug and maintain compared to structured CTEs."
+  - mistake: "Assuming correlated subqueries are always slow in modern database engines."
+    whyIncorrect: "Modern CBO optimizers (PostgreSQL, Snowflake, DB2) automatically rewrite correlated subqueries into efficient Hash Joins."
+  - mistake: "Forgetting to alias Derived Tables in the FROM clause."
+    whyIncorrect: "Causes syntax errors in ANSI SQL; every derived inline table in `FROM` must have an explicit table alias."
+performanceTips:
+  - "Modern CBO optimizers perform **Subquery Un-nesting (Decorrelation)**, transforming correlated subqueries into physical Hash Semi-Joins."
+  - "Window Functions (`OVER (PARTITION BY ...)`) replace correlated subqueries in `SELECT` lists, computing partition benchmarks in a single pass."
+  - "Derived tables in `FROM` clauses are materialized or merged into outer query execution trees by cost-based optimizers."
+  - "Use `EXPLAIN ANALYZE` to check if a subquery is executing as a `SubPlan` (correlated loop) vs a `Hash Join`."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the difference between a Scalar Subquery, a Derived Table, and a Correlated Subquery?"
+    whyInterviewersAsk: "Tests fundamental knowledge of subquery classification, execution mechanics, and SQL structure."
+    answer: |
+      The differences come down to **where they are placed**, **what they return**, and **how they execute**:
+
+      1. **Scalar Subquery**: Placed in `SELECT` or `WHERE` clauses. Returns a **single $1 \times 1$ cell value** (1 row, 1 column). Example: `WHERE salary > (SELECT AVG(salary) FROM employees)`. If it returns more than 1 row, the database throws a runtime error.
+      2. **Derived Table**: Placed in the **`FROM` clause** as an inline temporary table with an explicit alias. Returns a multi-row, multi-column set. Example: `FROM (SELECT dept_id, COUNT(*) FROM employees GROUP BY dept_id) AS dept_summary`.
+      3. **Correlated Subquery**: A subquery in `WHERE` or `SELECT` that **references a column from the outer query** (e.g. `WHERE sub.dept_id = outer.dept_id`). Conceptually, the inner query executes repeatedly for every row processed by the outer query.
+    candidateMistakes: "Failing to explain that a Correlated Subquery references columns from the outer query scope."
+    followUpQuestions:
+      - "What happens if a Scalar Subquery returns zero rows? (It evaluates to NULL)."
+      - "How do Window Functions replace Correlated Subqueries?"
+    tips: "Explain: Scalar = 1x1 value. Derived Table = Inline table in FROM. Correlated = Inner query references outer row column."
+
+  - level: "Intermediate"
+    question: "Why does a Correlated Subquery risk poor performance, and how do database optimizers Decorrelate (Un-nest) them?"
+    whyInterviewersAsk: "Evaluates candidate technical understanding of subquery un-nesting, CBO decorrelation rules, and Hash Semi-Joins."
+    answer: |
+      Conceptually, a **Correlated Subquery** executes as a **Nested Loop**: for every single row evaluated by the outer query ($N$ rows), the database engine must execute the inner subquery ($M$ rows). If the outer table has 1 million rows, the subquery is invoked 1 million times, resulting in $O(N \times M)$ execution complexity!
+
+      **How Database Optimizers Decorrelate (Un-nest) Subqueries**:
+      Modern Cost-Based Optimizers (CBOs in PostgreSQL, Snowflake, Oracle, Spark Catalyst) analyze the subquery during query compilation.
+
+      Instead of executing a nested loop, the CBO rewrites the correlated subquery into an **Equivalent Relational Join (Hash Semi-Join or Hash Join)**:
+      1. It pulls the inner subquery out of the `WHERE` clause and evaluates it **once** as an independent aggregation pass.
+      2. It builds an in-memory Hash Table for the aggregate results.
+      3. It executes a **Hash Join** between the outer table and the hash table in linear $O(N + M)$ time.
+
+      If the optimizer fails to decorrelate (e.g. due to complex non-equi predicates), execution degrades back to a slow `SubPlan` nested loop. Data engineers fix this by manually refactoring the subquery into a CTE or Window Function.
+    candidateMistakes: "Thinking correlated subqueries ALWAYS run row-by-row in modern databases without knowing about CBO decorrelation."
+    followUpQuestions:
+      - "What is a SubPlan in PostgreSQL EXPLAIN output?"
+      - "How does a Window Function avoid subquery decorrelation issues?"
+    tips: "Detail: 1) Conceptually runs as $O(N \times M)$ nested loop. 2) Modern CBOs decorrelate subqueries into $O(N+M)$ Hash Semi-Joins. 3) Manual fix: Refactor to CTE or Window Function."
+
+  - level: "Senior"
+    question: "Scenario: A legacy reporting query contains 4 nested derived tables in the `FROM` clause and a correlated subquery in the `SELECT` projection list over a 100-million row fact table. The query is timing out. How do you re-architect it for high performance?"
+    whyInterviewersAsk: "Tests senior data architect leadership in refactoring complex legacy subquery trees into clean, performant CTEs and Window Functions."
+    answer: |
+      Nested derived tables and correlated subqueries in `SELECT` lists over 100-million row fact tables cause severe readability and performance bottlenecks.
+
+      Here is how I re-architect the query step-by-step:
+
+      **1. Replace `SELECT` List Correlated Subqueries with Window Functions**:
+         Correlated subqueries in `SELECT` lists (e.g. `(SELECT AVG(val) FROM t sub WHERE sub.dept = main.dept)`) force the engine to calculate partition benchmarks repeatedly.
+         - *Fix*: Replace with a **Window Function**: `AVG(val) OVER (PARTITION BY dept) AS dept_avg_val`. Window functions calculate partition metrics in a single streaming pass without subquery overhead!
+
+      **2. Flatten Nested Derived Tables into Modular CTEs**:
+         Extracted deeply nested derived tables from the `FROM` clause and organize them into a clean, top-to-bottom pipeline of **Common Table Expressions (CTEs)**:
+         ```sql
+         WITH FilteredFacts AS (
+             SELECT * FROM fact_sales WHERE sale_date >= '2026-01-01' -- Partition Pruning!
+         ),
+         CustomerAggregates AS (
+             SELECT customer_id, SUM(amount) AS total_spend FROM FilteredFacts GROUP BY customer_id
+         )
+         SELECT c.customer_name, a.total_spend
+         FROM enterprise_crm.customers c
+         JOIN CustomerAggregates a ON c.id = a.customer_id;
+         ```
+
+      **3. Verify Physical Execution Plan (CBO Verification)**:
+         - Inspect `EXPLAIN ANALYZE` to ensure all `SubPlan` operators are eliminated and replaced by `HashAgg` and `Hash Join` operators.
+         - Confirm partition pruning skips unneeded historical data files.
+
+      Replacing `SELECT` correlated subqueries with Window Functions and un-nesting derived tables into CTEs transforms a timing-out legacy query into a clean 2-second pipeline.
+    candidateMistakes: "Attempting to fix performance by adding indexes without refactoring the correlated SELECT list subqueries."
+    followUpQuestions:
+      - "Why are Window Functions faster than SELECT list correlated subqueries?"
+      - "How do CTEs improve query optimization in PostgreSQL 12+?"
+    tips: "Structure around: 1) Replace `SELECT` list correlated subqueries with Window Functions (`OVER (PARTITION BY)`). 2) Flatten nested derived tables into top-to-bottom CTEs. 3) Verify zero `SubPlan` loops in EXPLAIN."
+---

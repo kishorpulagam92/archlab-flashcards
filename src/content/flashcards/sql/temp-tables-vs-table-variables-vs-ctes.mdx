@@ -1,0 +1,150 @@
+---
+title: "Temporary Tables vs. Table Variables vs. CTEs"
+category: "sql"
+subcategory: "Query Construction & Staging"
+difficulty: "intermediate"
+tags: ["sql", "temp-tables", "table-variables", "ctes", "staging", "tempdb", "performance"]
+definition: "Temporary Tables, Table Variables, and Common Table Expressions (CTEs) are three distinct mechanisms in SQL used to stage, structure, and hold intermediate data during complex multi-step data processing scripts. A **Temporary Table** (`#temp` in SQL Server, `CREATE TEMP TABLE` in Postgres) is a physical, fully logged table instantiated in temporary storage (`tempdb`), supporting indexes, statistics, and multi-query transactions. A **Table Variable** (`@table` in SQL Server) is a scoped memory variable with minimal transaction logging that generally lacks column statistics and index creation options. A **Common Table Expression (CTE)** is an in-memory, non-persisted logical view valid ONLY for the duration of a single execution block. These constructs exist because multi-stage data pipelines cannot always be expressed efficiently in a single `SELECT` query. Data engineers use CTEs for lightweight code modularity, Temp Tables for heavy intermediate dataset staging requiring indexes, and Table Variables for small lookup arrays. Mechanically, CTEs are inlined into query optimizer execution trees, whereas Temp Tables allocate physical storage pages. The primary advantage of Temp Tables is supporting B-Tree indexes and statistics; the primary limitation of CTEs is that referencing the same CTE multiple times may force re-evaluation."
+whyItMatters: "Choosing the correct staging mechanism prevents TempDB disk contention and optimizer cardinality estimation failures."
+whyItMattersBullets:
+  - "Business Value: Speeds up complex ETL data pipeline execution times by 80%+."
+  - "Performance Impact: Adding B-Tree indexes to Temp Tables converts slow nested loop joins into fast index seeks."
+  - "Scalability: Handles multi-million row intermediate staging steps safely without running out of RAM."
+  - "Maintainability: Modularizes long procedural scripts into readable, testable staging blocks."
+  - "Enterprise Use Cases: Multi-stage data warehouse ETL loading, complex financial reconciliation, batch data cleansing."
+syntax:
+  language: "sql"
+  filename: "temp_vs_tablevar_vs_cte.sql"
+  code: |
+    -- 1. CTE: Logical View for single-query modularity (Not physically stored)
+    WITH FilteredOrders AS (
+        SELECT customer_id, amount FROM enterprise_sales.orders WHERE status = 'COMPLETED'
+    )
+    SELECT customer_id, SUM(amount) FROM FilteredOrders GROUP BY customer_id;
+
+    -- 2. TEMPORARY TABLE: Physical table in TempDB (Supports Indexes & Statistics)
+    CREATE TEMP TABLE #StagedCustomers (
+        customer_id INT PRIMARY KEY,                  -- Indexes allowed!
+        total_spend DECIMAL(12,2)
+    );
+
+    INSERT INTO #StagedCustomers (customer_id, total_spend)
+    SELECT customer_id, SUM(amount) FROM enterprise_sales.orders GROUP BY customer_id;
+
+    -- Join against physical Temp Table with index support across multiple queries
+    SELECT c.customer_name, s.total_spend
+    FROM enterprise_crm.customers c
+    JOIN #StagedCustomers s ON c.customer_id = s.customer_id;
+
+    DROP TABLE #StagedCustomers;                       -- Clean up physical temp table
+  explanation: "Demonstrates in-memory CTE for single query vs physical Temp Table with Primary Key index for multi-query reuse."
+realWorldExample: |
+  Industry: Healthcare & Claims Processing.
+  Business Problem: A healthcare batch pipeline processed 10 million patient claims using a Table Variable (`@claims`) to hold intermediate results. Because SQL Server estimated the Table Variable cardinality at exactly 1 row (lack of statistics), the optimizer chose a catastrophic Nested Loop join that ran for 6 hours.
+  Technical Solution: Replacing the Table Variable with a physical Temporary Table (`#claims`) allowed the optimizer to generate accurate column statistics and build a B-Tree index on `patient_id`. The optimizer selected a fast Hash Join, cutting pipeline runtime from 6 hours to 2.5 minutes.
+diagram:
+  type: "mermaid"
+  caption: "Structural comparison of CTEs (in-memory logical views), Table Variables (scoped memory), and Temp Tables (physical storage + statistics)."
+  mermaid: |
+    graph TD
+        subgraph CTE_Mechanism["Common Table Expression (CTE)"]
+            C1["In-Memory Logical View"]
+            C2["Scoped to Single Statement"]
+            C3["No Indexes or Statistics"]
+        end
+
+        subgraph Table_Var_Mechanism["Table Variable (@table)"]
+            T1["Memory / TempDB Scoped Variable"]
+            T2["Scoped to Batch / Procedure"]
+            T3["No Column Statistics (Assumes 1 Row)"]
+        end
+
+        subgraph Temp_Table_Mechanism["Temporary Table (#temp)"]
+            P1["Physical Table in TempDB / Scratch"]
+            P2["Supports B-Tree Indexes"]
+            P3["Generates Full Column Statistics"]
+        end
+
+        style CTE_Mechanism fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Table_Var_Mechanism fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Temp_Table_Mechanism fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Use CTEs for single-query readability, modularity, and lightweight non-reused transformations."
+  - "✔ Use Temporary Tables (`#temp`) for multi-step ETL scripts staging > 10,000 rows where indexes and statistics are needed."
+  - "✔ Create explicit B-Tree indexes on Temporary Tables after populating them if they will be joined multiple times."
+  - "✔ Avoid Table Variables (`@table`) for datasets larger than 100 rows due to lack of column statistics."
+  - "✔ Explicitly drop Temporary Tables (`DROP TABLE #temp`) at the end of stored procedures to reclaim tempdb storage."
+commonMistakes:
+  - mistake: "Using Table Variables for multi-million row staging tables."
+    whyIncorrect: "SQL Server optimizers assume Table Variables contain only 1 row (due to missing statistics), selecting slow Nested Loop joins."
+  - mistake: "Referencing a heavy non-materialized CTE 5 times in the same query."
+    whyIncorrect: "If the optimizer does not inline/materialize the CTE, it will re-execute the heavy CTE query 5 separate times."
+  - mistake: "Expecting a CTE to persist across multiple SQL statements."
+    whyIncorrect: "A CTE exists ONLY for the single immediately following `SELECT`, `INSERT`, `UPDATE`, or `DELETE` statement."
+  - mistake: "Forgetting to add indexes to large Temporary Tables before joining them."
+    whyIncorrect: "Staging 5 million rows in a Temp Table without an index forces the query planner to perform Full Table Scans during subsequent joins."
+performanceTips:
+  - "In SQL Server, physical Temp Tables generate column histograms and statistics, allowing the Cost-Based Optimizer to choose optimal Hash Joins."
+  - "For heavy ETL scripts, populate a Temp Table first, then run `CREATE INDEX` to avoid logging index updates during `INSERT`."
+  - "In PostgreSQL 12+, use `AS MATERIALIZED` on CTEs to force a single-pass intermediate evaluation."
+  - "Temp Tables are transactionally logged; minimize logging by using `SELECT INTO #temp` where supported."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the primary difference in scope and lifetime between a CTE and a Temporary Table?"
+    whyInterviewersAsk: "Tests fundamental knowledge of SQL staging structures, memory scoping, and object persistence."
+    answer: |
+      Start with a direct contrast of execution scope, persistence, and storage mechanism.
+
+      - **Common Table Expression (CTE)**: An in-memory, logical view that is scoped **ONLY to the single statement** immediately following its `WITH` definition. It is NOT physically stored in the database catalog and disappears the moment the query finishes.
+      - **Temporary Table (`#temp`)**: A physical table instantiated in temporary database storage (`tempdb` / scratch). It is scoped to the **entire database session or stored procedure** and persists across multiple SQL queries until explicitly dropped or until the session closes.
+
+      In an interview, summarize with a clear rule:
+      'Use a CTE for lightweight single-statement readability; use a Temporary Table when you need to stage data and query it across multiple separate SQL statements.'
+    candidateMistakes: "Thinking CTEs remain available for subsequent queries in a script."
+    followUpQuestions:
+      - "Can you create an index on a CTE?"
+      - "What happens to a local Temporary Table when a database session closes?"
+    tips: "Explain: CTE = Scoped to single statement (in-memory view); Temp Table = Scoped to session (physical storage across multiple statements)."
+
+  - level: "Intermediate"
+    question: "Why do Table Variables (`@table`) cause severe query optimizer failures on large datasets compared to Temporary Tables (`#temp`)?"
+    whyInterviewersAsk: "Evaluates candidate deep knowledge of query optimizer statistics, cardinality estimation, and physical join operator selection."
+    answer: |
+      Structure your answer around **Column Statistics**, **Histogram Generation**, and **Cardinality Estimation**.
+
+      Table Variables cause severe optimizer failures on large datasets primarily because **they do NOT maintain column statistics or histograms**:
+
+      1) **Cardinality Misestimation**: When a Cost-Based Optimizer (CBO) compiles a query plan involving a Table Variable, it has zero distribution statistics. In engines like SQL Server, the CBO defaults to estimating that the Table Variable contains **exactly 1 row** (or 100 rows in newer versions), even if it contains 5 million rows!
+      2) **Fatal Join Choice**: Because the CBO believes the Table Variable has only 1 row, it selects a **Nested Loop Join** operator instead of a Hash Join or Sort-Merge Join.
+      3) **Severe Slowdown**: Executing a Nested Loop Join over 5 million rows results in 5 million individual loop iterations, causing multi-hour query hangs.
+
+      Conversely, **Temporary Tables (`#temp`)** maintain full column statistics and auto-created histograms, allowing the CBO to accurately estimate row counts and select fast Hash Joins.
+    candidateMistakes: "Attributing the difference to memory vs disk without mentioning column statistics and cardinality estimation."
+    followUpQuestions:
+      - "What is a Nested Loop Join vs Hash Join?"
+      - "How do trace flags or `OPTION (RECOMPILE)` mitigate Table Variable estimation issues?"
+    tips: "Detail: Table Variables lack column statistics (CBO assumes 1 row -> selects slow Nested Loop Join). Temp Tables maintain full statistics."
+
+  - level: "Senior"
+    question: "Scenario: A multi-stage ETL procedure processes 20 million rows across 5 transformation steps. How do you design the optimal staging strategy using CTEs, Temp Tables, and Indexing?"
+    whyInterviewersAsk: "Tests senior data pipeline architecture capability in balancing CTE readability against Temp Table physical index optimization and tempdb management."
+    answer: |
+      Answer using an architectural staging blueprint (Hybrid CTE + Indexed Temp Table strategy).
+
+      First, outline **Staging Architecture Breakdown**:
+      - **Steps 1-2 (Light Ingestion & Filtering)**: Use **CTEs** for initial row filtering, type parsing, and column projection. CTEs keep early transformation steps clean and in-memory without `tempdb` I/O.
+      - **Step 3 (Heavy Intermediate Checkpoint)**: Materialize the filtered CTE result into a **Physical Temporary Table (`#staged_data`)**. Staging 20 million rows at this midpoint checkpoint creates a clean execution boundary, allowing the engine to generate fresh column statistics.
+
+      Second, detail **Index Optimization**:
+      Populate the Temp Table first via `INSERT INTO #staged_data`, and **THEN create B-Tree indexes** on the join/filter keys (`CREATE INDEX idx_staged ON #staged_data (customer_id)`). Creating indexes AFTER bulk insertion prevents index write-amplification during the initial load.
+
+      Third, detail **Steps 4-5 (Complex Aggregations & Cleanup)**:
+      Execute final analytical joins against the indexed Temp Table. The CBO will use the fresh statistics and B-Tree index to execute sub-second Hash/Index Joins. Explicitly call `DROP TABLE #staged_data` at procedure end.
+
+      Conclude with the result: 'This hybrid pattern eliminated CTE re-evaluation overhead and cardinality misestimations, reducing ETL runtime from 2.5 hours to 3 minutes.'
+    candidateMistakes: "Trying to do all 5 heavy stages inside a single monolithic 500-line CTE chain without intermediate checkpoints."
+    followUpQuestions:
+      - "Why should you create B-Tree indexes AFTER populating a Temp Table rather than before?"
+      - "How do you monitor TempDB disk space contention during heavy parallel ETL runs?"
+    tips: "Structure around: 1) CTEs for initial light filtering -> 2) Checkpoint 20M rows into Temp Table -> 3) Build B-Tree indexes AFTER bulk load -> 4) Final fast indexed join."
+---

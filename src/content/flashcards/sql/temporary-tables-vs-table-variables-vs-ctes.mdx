@@ -1,0 +1,184 @@
+---
+title: "Temporary Tables vs. Table Variables vs. CTEs"
+category: "sql"
+subcategory: "Subqueries, CTEs, & Modular SQL"
+difficulty: "intermediate"
+tags: ["sql", "temp-tables", "table-variables", "ctes", "tempdb", "statistics", "performance"]
+definition: "Choosing between **Temporary Tables** (`#temp`), **Table Variables** (`@table`), and **Common Table Expressions (CTEs)** represents a core database engineering design decision for managing intermediate query states. While all three constructs store or represent transient datasets, they differ fundamentally in **scope**, **physical storage**, **indexing support**, and **cost-based optimizer (CBO) statistics availability**. **CTEs** are non-persisted, single-query inline expressions that exist strictly during query execution; they support zero indexes and hold no physical table statistics. **Temporary Tables** (`CREATE TEMP TABLE` / `#temp`) are real physical tables created in temp storage (`tempdb` / buffer pool); they support B-Tree indexes, column statistics, histogram generation, and parallel CBO optimization—making them ideal for multi-step ETL processing over medium-to-large datasets. **Table Variables** (`DECLARE @tbl TABLE`) exist in memory/tempdb with limited transaction scope; crucially, SQL Server treats table variables as having an estimated cardinality of **1 row**, which causes severe CBO query plan degeneration when holding thousands of records. Data engineers use CTEs for single-query readability, Temp Tables for heavy multi-step indexing, and Table Variables for small lookup arrays."
+whyItMatters: "Selecting the correct intermediate structure prevents 1-row CBO estimate traps and accelerates multi-step ETL pipelines."
+whyItMattersBullets:
+  - "Business Value: Prevents batch ETL pipeline timeouts by choosing the right intermediate dataset storage pattern."
+  - "Performance Impact: Temp Tables support B-Tree indexes and statistics, accelerating downstream multi-join processing by 10x."
+  - "Scalability: Manages million-row intermediate transformation steps safely in tempdb."
+  - "Maintainability: Clarifies transaction boundaries and scope across stored procedures and dbt models."
+  - "Enterprise Use Cases: Multi-step ETL batch processing, staging intermediate join results, procedure lookup arrays."
+syntax:
+  language: "sql"
+  filename: "temp_vs_tablevar_vs_cte.sql"
+  code: |
+    -- 1. CTE: Single-query inline scope (0 persistent storage, 0 indexes)
+    WITH InlineCTE AS (
+        SELECT customer_id, SUM(amount) AS spend FROM enterprise_sales.orders GROUP BY customer_id
+    )
+    SELECT * FROM InlineCTE WHERE spend > 5000;
+
+    -- 2. TEMPORARY TABLE: Physical tempdb storage, supports INDEXES & CBO Statistics! (Best for Large Multi-Step ETL)
+    CREATE TEMP TABLE temp_customer_spend ON COMMIT DROP AS
+    SELECT customer_id, SUM(amount) AS spend
+    FROM enterprise_sales.orders
+    GROUP BY customer_id;
+
+    -- Add B-Tree Index to Temp Table for sub-second downstream joining!
+    CREATE INDEX idx_temp_cust_spend ON temp_customer_spend(customer_id);
+
+    SELECT c.customer_name, t.spend
+    FROM enterprise_crm.customers c
+    JOIN temp_customer_spend t ON c.customer_id = t.customer_id;
+
+    -- 3. TABLE VARIABLE (SQL Server): Limited to 1-row CBO estimate! (Use ONLY for tiny < 100 row arrays)
+    -- DECLARE @SmallLookup TABLE (id INT PRIMARY KEY, category_name VARCHAR(50));
+  explanation: "Exhibits CTE inline usage vs indexed Temporary Table creation for high-volume multi-step ETL."
+realWorldExample: |
+  Industry: Healthcare Information Systems & Batch Reporting.
+  Business Problem: A nightly hospital batch job processed 2 million patient records using a SQL Server Table Variable (`DECLARE @PatientStaging TABLE`). Because SQL Server CBO estimated `@PatientStaging` had exactly 1 row, the optimizer selected a Nested Loop join instead of a Hash Join. The batch job ran for 6 hours and routinely timed out.
+  Technical Solution: Data engineers replaced `@PatientStaging` with a **Temporary Table (`#PatientStaging`)** and added an index (`CREATE INDEX ON #PatientStaging(patient_id)`). Tempdb generated full histogram statistics. The optimizer selected a Hash Join, dropping batch runtime from 6 hours to 18 seconds.
+diagram:
+  type: "mermaid"
+  caption: "Comparison of CTEs vs Temporary Tables vs Table Variables across Storage, Indexes, and Statistics."
+  mermaid: |
+    graph TD
+        subgraph CTE_Scope["CTE (WITH Clause)"]
+            C_STOR["Storage: Inline Expression (0 Persistence)"]
+            C_IDX["Indexes: NONE"]
+            C_STAT["CBO Stats: Derived from Base Tables"]
+        end
+
+        subgraph Temp_Table["Temporary Table (#temp / TEMP)"]
+            T_STOR["Storage: Physical tempdb / Buffer Pool"]
+            T_IDX["Indexes: FULL B-Tree Index Support"]
+            T_STAT["CBO Stats: FULL Histograms & Auto-Statistics"]
+        end
+
+        subgraph Table_Var["Table Variable (@table)"]
+            V_STOR["Storage: RAM / tempdb"]
+            V_IDX["Indexes: Primary Key ONLY"]
+            V_STAT["CBO Stats: NONE (Fixed 1-Row CBO Estimate Trap!)"]
+        end
+
+        style CTE_Scope fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Temp_Table fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+        style Table_Var fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Use **CTEs** for single-query transformations where code readability and modularity are the main priorities."
+  - "✔ Use **Temporary Tables** (`#temp` / `TEMP TABLE`) for multi-step ETL processes involving > 1,000 rows where indexing is required."
+  - "✔ Always create B-Tree indexes on Temporary Table join columns if they are joined multiple times in downstream steps."
+  - "✔ Limit **Table Variables** (`@table`) strictly to small parameter arrays (< 100 rows) to avoid the 1-row CBO cardinality trap."
+  - "✔ Clean up Temporary Tables using `ON COMMIT DROP` or explicit `DROP TABLE` statements at procedure termination."
+commonMistakes:
+  - mistake: "Using Table Variables (@table) for datasets containing hundreds of thousands of rows."
+    whyIncorrect: "SQL Server CBO estimates 1 row for table variables (prior to SQL 2019), selecting slow Nested Loop joins over Hash Joins."
+  - mistake: "Creating Temporary Tables for simple 1-line subqueries."
+    whyIncorrect: "Adds unnecessary `tempdb` I/O write and catalog metadata overhead compared to an inline CTE."
+  - mistake: "Attempting to create a B-Tree index on a CTE."
+    whyIncorrect: "CTEs are non-persisted inline expressions and do not support physical index definitions."
+  - mistake: "Forgetting that Temporary Tables persist across statements within the same database session."
+    whyIncorrect: "Re-running a script without dropping the temp table throws a 'table already exists' error."
+performanceTips:
+  - "Temporary Tables generate column statistics and histograms, allowing CBO optimizers to accurately predict join algorithms."
+  - "In SQL Server 2019+, Deferred Compilation improves Table Variable cardinality estimation, but Temp Tables remain superior for large datasets."
+  - "In PostgreSQL, `CREATE TEMP TABLE ... ON COMMIT DROP` automatically purges temp storage at transaction end."
+  - "Indexing Temporary Tables transforms slow downstream full scans into sub-millisecond B-Tree seeks."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What are the core differences between a CTE, a Temporary Table, and a Table Variable?"
+    whyInterviewersAsk: "Tests fundamental knowledge of SQL scope, physical storage, indexing, and memory allocation."
+    answer: |
+      The differences come down to **scope**, **storage**, **indexing**, and **statistics**:
+
+      1. **CTE (Common Table Expression - `WITH`)**:
+         - **Scope**: Single query statement ONLY.
+         - **Storage**: Non-persisted inline expression (no storage created).
+         - **Indexes & Stats**: No indexes, no independent statistics.
+         - *Best for*: Single-query readability and modular transformation steps.
+
+      2. **Temporary Table (`#temp` / `CREATE TEMP TABLE`)**:
+         - **Scope**: Entire session or stored procedure.
+         - **Storage**: Physical temp storage (`tempdb` / buffer pool).
+         - **Indexes & Stats**: Full B-Tree index support and full CBO statistics/histograms.
+         - *Best for*: Multi-step ETL processing over medium to large datasets (> 1,000 rows).
+
+      3. **Table Variable (`DECLARE @table TABLE`)** *(SQL Server)*:
+         - **Scope**: Current batch/procedure block only.
+         - **Storage**: RAM / tempdb.
+         - **Indexes & Stats**: Primary Key only; no auto-statistics (historically estimated as **1 row** by CBO).
+         - *Best for*: Small lookup parameter arrays (< 100 rows).
+    candidateMistakes: "Claiming CTEs and Temp Tables are physically identical in storage and indexing."
+    followUpQuestions:
+      - "Why does the 1-row estimate in Table Variables cause slow queries?"
+      - "How do you add an index to a Temporary Table?"
+    tips: "Structure table: CTE (inline, 0 storage, 0 stats), Temp Table (tempdb, indexed, full stats), Table Var (RAM, 1-row CBO trap)."
+
+  - level: "Intermediate"
+    question: "What is the '1-Row Estimate Trap' in SQL Server Table Variables, and how does it ruin query performance?"
+    whyInterviewersAsk: "Evaluates candidate deep understanding of Cost-Based Optimizer (CBO) cardinality estimation, join algorithm selection, and tempdb mechanics."
+    answer: |
+      The **1-Row Estimate Trap** is a famous performance flaw in SQL Server Table Variables (`DECLARE @table TABLE`).
+
+      **How It Works**:
+      Unlike Temporary Tables (which generate full column statistics and histograms), SQL Server historically **does not create statistics** for Table Variables.
+
+      During query compilation, because the CBO has zero statistics on `@table`, it assumes `@table` contains **exactly 1 row**—regardless of whether it actually holds 1 row or **5 million rows**!
+
+      **How It Ruins Performance**:
+      When joining a 10-million row table to `@table` (holding 5 million rows):
+      - Because CBO thinks `@table` has **1 row**, it selects a **Nested Loop Join** (expecting 1 quick lookup).
+      - In reality, `@table` has 5 million rows. The engine executes a Nested Loop 5 million times ($5M \times 10M = 50$ trillion operations!), thrashing CPU and memory.
+      - If the CBO knew `@table` had 5 million rows (like a Temp Table with stats), it would have selected a fast **Hash Join** completing in seconds.
+
+      *Resolution*: Replace Table Variables holding > 100 rows with Temporary Tables (`#temp`), which generate full statistics and allow CBO to pick optimal Hash/Merge joins.
+    candidateMistakes: "Assuming Table Variables are always faster because they 'live in memory'."
+    followUpQuestions:
+      - "How did SQL Server 2019 introduce Deferred Compilation for table variables?"
+      - "What is the difference between Nested Loop and Hash Join memory footprints?"
+    tips: "Detail: 1) Table Variables lack statistics, forcing CBO to estimate 1 row. 2) 1-row estimate forces slow Nested Loop join over millions of rows. 3) Fix: Use Temp Tables with auto-statistics."
+
+  - level: "Senior"
+    question: "Scenario: A 15-step nightly ETL batch procedure in PostgreSQL processes 50 million rows. The procedure uses a single massive CTE pipeline, but intermediate steps are taking 2 hours due to lack of indexing on intermediate results. How do you re-architect the procedure?"
+    whyInterviewersAsk: "Tests senior data architect capability in refactoring monolithic CTE pipelines into indexed Temporary Table staging checkpoints in batch ETL procedures."
+    answer: |
+      While CTEs are great for single-query readability, forcing a 15-step complex transformation over 50 million rows into a single monolithic CTE pipeline is an architectural anti-pattern.
+
+      **Why Monolithic CTEs Fail at Scale**:
+      1. **No Intermediate Indexing**: Intermediate steps inside a CTE cannot be indexed. Downstream joins must perform full scans on un-indexed intermediate results.
+      2. **Lack of Checkpointing**: If Step 14 fails, the entire 2-hour CTE pipeline fails and must restart from scratch.
+      3. **CBO Cardinality Miscalculations**: Compiling a 15-stage single CTE tree forces the CBO to estimate cardinalities across 15 levels, leading to severe join operator errors.
+
+      **How I Re-Architect the Batch Procedure**:
+
+      1. **Break Monolithic CTE into Indexed Temporary Table Checkpoints**:
+         Divide the 15-step pipeline into 3 logical staging phases using **Temporary Tables**:
+         ```sql
+         -- Staging Phase 1: Filter & Aggregate Base Facts
+         CREATE TEMP TABLE stage_customer_summary ON COMMIT DROP AS
+         SELECT customer_id, DATE_TRUNC('month', sale_date) AS sale_month, SUM(amount) AS monthly_spend
+         FROM fact_sales
+         WHERE sale_date >= '2026-01-01'
+         GROUP BY customer_id, DATE_TRUNC('month', sale_date);
+
+         -- Step 1b: Add B-Tree Index to Staging Checkpoint!
+         CREATE INDEX idx_stage_cust_month ON stage_customer_summary(customer_id, sale_month);
+         ```
+
+      2. **Execute Multi-Step Joins Against Indexed Temp Checkpoints**:
+         Subsequent steps join to `stage_customer_summary` using sub-millisecond B-Tree Index Seeks, completely avoiding un-indexed intermediate scans.
+
+      3. **Add Transaction Logging & Recovery**:
+         Each phase writes to a staging table within short transaction blocks, allowing log tracking and easy recovery if a downstream step fails.
+
+      Replacing a monolithic 15-step CTE with 3 indexed Temporary Table checkpoints drops batch execution time from 2 hours to 3 minutes and provides robust ETL failure recovery.
+    candidateMistakes: "Insisting on keeping a 300-line single CTE for purity instead of using indexed Temp Tables for ETL performance."
+    followUpQuestions:
+      - "What is the tempdb write cost of creating Temporary Tables vs memory buffers?"
+      - "How does `ON COMMIT DROP` manage temp storage in PostgreSQL transactions?"
+    tips: "Structure around: 1) Monolithic 15-step CTE cannot be indexed and has no failure recovery. 2) Break into 3 Temporary Table staging checkpoints with B-Tree indexes. 3) Downstream steps execute sub-millisecond index seeks."
+---

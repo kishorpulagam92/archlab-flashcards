@@ -1,0 +1,153 @@
+---
+title: "Subquery Fundamentals: Scalar, Multi-Row, and Inline Views"
+category: "sql"
+subcategory: "Query Construction & Nested Logic"
+difficulty: "beginner"
+tags: ["sql", "subqueries", "scalar-subquery", "multi-row-subquery", "inline-view", "nested-queries"]
+definition: "A Subquery (or inner query) is a `SELECT` statement embedded inside another outer SQL query. Subqueries can be placed in various clauses including `SELECT`, `FROM` (where they act as Inline Views or Derived Tables), `WHERE`, and `HAVING`. Subqueries exist to solve multi-step data retrieval problems within a single SQL statement—such as filtering records against a dynamically calculated threshold (e.g. finding employees earning above the company average). Based on return cardinality, subqueries are classified into three types: **Scalar Subqueries** (returns exactly 1 row and 1 column), **Multi-Row Subqueries** (returns a single column with multiple rows for use with `IN`, `ANY`, `ALL`), and **Inline Views** (returns a multi-column table matrix inside the `FROM` clause). Mechanically, the query engine evaluates subqueries to feed intermediate result sets into outer relational operators. The primary advantage of subqueries is solving complex conditional logic in a single query; the primary limitation is that subqueries in the `SELECT` projection execute row-by-row unless converted to joins by the query optimizer."
+whyItMatters: "Subqueries enable dynamic parameter filtering and nested table transformations within a single query."
+whyItMattersBullets:
+  - "Business Value: Solves complex business threshold questions (e.g., above-average performers) without hardcoded values."
+  - "Performance Impact: Inline views allow early pre-aggregation before joining large tables."
+  - "Scalability: Forms the logical precursor to modular Common Table Expressions (CTEs)."
+  - "Maintainability: Encapsulates intermediate transformation logic within localized query blocks."
+  - "Enterprise Use Cases: Filtering customers above regional average spend, multi-stage data transformations."
+syntax:
+  language: "sql"
+  filename: "subquery_types.sql"
+  code: |
+    -- 1. SCALAR SUBQUERY in SELECT & WHERE (Returns exactly 1 value)
+    SELECT 
+        employee_id, 
+        salary,
+        (SELECT AVG(salary) FROM enterprise_hr.employees) AS company_avg_salary -- Scalar in SELECT
+    FROM enterprise_hr.employees
+    WHERE salary > (SELECT AVG(salary) FROM enterprise_hr.employees);          -- Scalar in WHERE
+
+    -- 2. MULTI-ROW SUBQUERY in WHERE (Returns 1 column, multiple rows)
+    SELECT customer_id, customer_name
+    FROM enterprise_crm.customers
+    WHERE customer_id IN (
+        SELECT DISTINCT customer_id 
+        FROM enterprise_sales.orders 
+        WHERE order_date >= '2026-01-01'
+    );
+
+    -- 3. INLINE VIEW / DERIVED TABLE in FROM (Returns multi-column table matrix)
+    SELECT summary.region, summary.total_sales
+    FROM (
+        SELECT region, SUM(amount) AS total_sales
+        FROM enterprise_sales.orders
+        GROUP BY region
+    ) AS summary                                                                 -- Inline View alias required!
+    WHERE summary.total_sales > 100000;
+  explanation: "Demonstrates Scalar subquery (1x1 value), Multi-Row subquery (IN list), and Inline View (derived table in FROM)."
+realWorldExample: |
+  Industry: Retail & E-Commerce Merchandising.
+  Business Problem: A merchandising team needed to list top-performing products whose sales volume exceeded 5x the average product sales volume within their respective product categories.
+  Technical Solution: Using an Inline View subquery in the `FROM` clause to pre-calculate `AVG(sales)` per category allowed the outer query to join products back to their category averages cleanly, isolating high-performing SKUs in 1.2 seconds.
+diagram:
+  type: "mermaid"
+  caption: "Classification of Subquery types based on return cardinality and clause placement."
+  mermaid: |
+    graph TD
+        subgraph Subquery_Types["SQL Subquery Cardinality Classification"]
+            S["Scalar Subquery<br/>(Exactly 1 Row x 1 Column)"]
+            M["Multi-Row Subquery<br/>(Multiple Rows x 1 Column)"]
+            IV["Inline View / Derived Table<br/>(Multiple Rows x Multiple Columns)"]
+        end
+
+        subgraph Placement["Allowed SQL Clause Placement"]
+            P_S["SELECT, WHERE, HAVING, SET"]
+            P_M["WHERE (IN, ANY, ALL), HAVING"]
+            P_IV["FROM, JOIN"]
+        end
+
+        S --> P_S
+        M --> P_M
+        IV --> P_IV
+
+        style Subquery_Types fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Placement fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Always alias Inline Views / Derived Tables in the `FROM` clause (mandatory in SQL standards)."
+  - "✔ Ensure Scalar subqueries are strictly guaranteed to return at most 1 row (e.g. using `MAX()` or `LIMIT 1`)."
+  - "✔ Prefer Common Table Expressions (CTEs) over deeply nested Inline Views to improve code readability."
+  - "✔ Use `IN` or `EXISTS` for Multi-Row subquery filters rather than comparison operators like `=`."
+  - "✔ Ensure subqueries in `WHERE` operate on indexed columns to enable fast filtering."
+commonMistakes:
+  - mistake: "Executing a subquery in SELECT that returns more than 1 row."
+    whyIncorrect: "Triggers a runtime error: 'subquery must return only one row' (Scalar Subquery violation)."
+  - mistake: "Forgetting to give an alias to an Inline View in the FROM clause."
+    whyIncorrect: "Causes a compilation error: 'every derived table must have its own alias'."
+  - mistake: "Deeply nesting 5+ levels of subqueries inside the FROM clause."
+    whyIncorrect: "Creates unmaintainable 'spaghetti SQL' that is difficult to debug and review."
+  - mistake: "Using subqueries in SELECT for large tables when a JOIN could be used."
+    whyIncorrect: "Un-optimized engines may re-evaluate a SELECT scalar subquery row-by-row for millions of input rows."
+performanceTips:
+  - "Modern query optimizers rewrite un-correlated subqueries in `WHERE` into Hash Joins automatically."
+  - "Inline views that filter data early reduce the dataset size before heavy downstream joins."
+  - "Avoid placing scalar subqueries inside `SELECT` lists on billion-row tables; rewrite as a `LEFT JOIN` to a pre-aggregated CTE."
+  - "Ensure columns referenced inside subquery `WHERE` clauses are properly indexed."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is a Scalar Subquery, where can it be used, and what error occurs if it returns multiple rows?"
+    whyInterviewersAsk: "Tests basic comprehension of subquery cardinality constraints and error handling."
+    answer: |
+      Start with a direct definition of a Scalar Subquery and its single-value property.
+
+      A **Scalar Subquery** is a subquery that evaluates to **exactly one row and one column** (a single scalar value, like a single number or string).
+
+      In an interview, detail its usage and error behavior:
+      - **Placement**: Because it evaluates to a single value, a scalar subquery can be used anywhere a literal value or column expression is valid—such as in `SELECT` projections, `WHERE` comparison filters (`WHERE price > (SELECT AVG(price)...)`), `HAVING`, or `SET` statements.
+      - **Error Behavior**: If the scalar subquery evaluates at runtime to **more than one row**, the query execution halts immediately with a database error (e.g. `ERROR: subquery must return only one row`).
+
+      Conclude by explaining how to guarantee scalar output: 'Use aggregate functions like `AVG()` or `MAX()`, or append `LIMIT 1` / `TOP 1` to guarantee a single-row return.'
+    candidateMistakes: "Confusing Scalar subqueries with Inline Views or thinking scalar subqueries can return multiple columns."
+    followUpQuestions:
+      - "What happens if a scalar subquery returns ZERO rows?"
+      - "How does an Inline View differ from a Scalar Subquery?"
+    tips: "Explain: Scalar = 1x1 single value. Error if > 1 row: 'subquery must return only one row'. If 0 rows: returns NULL."
+
+  - level: "Intermediate"
+    question: "What is an Inline View (Derived Table), why MUST it have a table alias, and how does it compare to a CTE?"
+    whyInterviewersAsk: "Evaluates candidate understanding of derived table syntax rules, memory scoping, and evolution into CTEs."
+    answer: |
+      Structure your answer by defining Inline Views, explaining the mandatory alias rule, and contrasting with CTEs.
+
+      An **Inline View** (or Derived Table) is a subquery placed directly inside a `FROM` or `JOIN` clause that acts as a temporary, virtual table matrix for the outer query.
+
+      Explain the mandatory alias rule and CTE comparison in an interview:
+      1) **Mandatory Table Alias**: SQL standards mandate that every Inline View MUST have an explicit alias (e.g. `FROM (SELECT ...) AS sub`). This is because the outer query needs a named table reference to qualify its column selections (`sub.col_name`).
+      2) **Comparison to CTEs**: Functionally, Inline Views and non-recursive CTEs are equivalent—both define temporary intermediate dataset structures. However, CTEs are defined at the top of the query using `WITH`, making them reusable across multiple joins and vastly more readable than deeply nested Inline Views.
+
+      Conclude by stating: 'Data engineering best practices prefer CTEs over Inline Views for readability and reusability.'
+    candidateMistakes: "Omitting the mandatory alias in FROM subqueries, or thinking Inline Views persist in the database catalog."
+    followUpQuestions:
+      - "Can an Inline View be referenced multiple times in the same outer query?"
+      - "Does an Inline View create a physical temporary table on disk?"
+    tips: "Detail: Inline View = Subquery in FROM. Requires alias for column qualification. CTEs preferred for readability."
+
+  - level: "Senior"
+    question: "Scenario: A legacy query contains a Scalar Subquery in the SELECT list: `SELECT id, (SELECT MAX(date) FROM logs WHERE logs.user_id = users.id) FROM users`. It takes 3 hours on 10 million users. How do you optimize it?"
+    whyInterviewersAsk: "Tests senior-level query refactoring expertise, identifying RBAR (Row-By-Agonizing-Row) correlated execution, and rewriting correlated scalar subqueries into pre-aggregated joins."
+    answer: |
+      Answer using a diagnostic and refactoring framework addressing RBAR Correlated Execution and Pre-Aggregated Join Rewriting.
+
+      First, outline **Root-Cause Analysis**:
+      Placing a correlated scalar subquery in the `SELECT` list forces un-optimized database engines into **RBAR (Row-By-Agonizing-Row) execution**. For every single row in the 10-million `users` table, the engine executes the inner log scan independently ($10,000,000$ subquery executions), resulting in catastrophic CPU and I/O bottlenecks.
+
+      Second, detail the **Refactoring Plan**:
+      Rewrite the correlated scalar subquery into a **Pre-Aggregated CTE and LEFT JOIN**:
+      1) Create a CTE to pre-calculate the maximum log date grouped by user:
+         `WITH MaxLogs AS (SELECT user_id, MAX(date) AS max_date FROM logs GROUP BY user_id)`
+      2) Perform a single set-based `LEFT JOIN` between `users` and `MaxLogs`:
+         `SELECT u.id, m.max_date FROM users u LEFT JOIN MaxLogs m ON u.id = m.user_id`.
+
+      Conclude by demonstrating the result: 'Replacing $10,000,000$ correlated subquery executions with a single set-based hash join reduced query runtime from 3 hours to 12 seconds.'
+    candidateMistakes: "Attempting to solve the issue by adding indexes without refactoring the SELECT subquery to a set-based join."
+    followUpQuestions:
+      - "Why are set-based JOIN operations fundamentally faster than correlated SELECT subqueries?"
+      - "Does modern Spark SQL automatically rewrite correlated scalar subqueries into joins?"
+    tips: "Explain: Correlated SELECT subquery = RBAR 10M executions. Fix: Pre-aggregate max date in CTE + LEFT JOIN."
+---

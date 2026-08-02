@@ -1,0 +1,173 @@
+---
+title: "MERGE & UPSERT Patterns: Incremental ETL & Deduplication"
+category: "sql"
+subcategory: "Data Warehousing & Data Modeling"
+difficulty: "intermediate"
+tags: ["sql", "merge", "upsert", "incremental-etl", "deduplication", "delta-lake", "snowflake", "dbt"]
+definition: "MERGE and UPSERT (Update + Insert) are atomic SQL data manipulation statements designed to synchronize target tables with incoming source datasets by conditionally executing `UPDATE`, `INSERT`, or `DELETE` operations within a single unified pass. In standard ANSI SQL and modern cloud data warehouses (Snowflake, Databricks Delta Lake, BigQuery, PostgreSQL 15+), **`MERGE INTO target USING source ON join_spec`** evaluates incoming source records against target rows. When a match is found (`WHEN MATCHED`), the engine updates existing attributes (`UPDATE SET`); when no match is found (`WHEN NOT MATCHED`), it inserts new records (`INSERT`). UPSERT statements eliminate the need for fragile 2-step procedural scripts (`UPDATE ... WHERE EXISTS; INSERT ... WHERE NOT EXISTS;`), preventing race conditions and partial failures. In incremental data pipelines (dbt incremental models), `MERGE` is the core mechanism used to apply CDC streams, deduplicate incoming event logs, and maintain current dimension tables. Data engineers optimize `MERGE` statements by pruning target partitions using date filters."
+whyItMatters: "MERGE statements combine UPDATE and INSERT into an atomic single-pass operation, powering incremental ETL pipelines."
+whyItMattersBullets:
+  - "Business Value: Guarantees 100% data consistency in operational reporting marts with zero duplicate records."
+  - "Performance Impact: Reduces I/O scan costs by replacing separate UPDATE and INSERT passes with a single MERGE pass."
+  - "Scalability: Processes multi-gigabyte incremental batch updates efficiently in cloud lakehouses."
+  - "Maintainability: Simplifies dbt incremental models (`incremental_strategy='merge'`)."
+  - "Enterprise Use Cases: Incremental CDC ingestion, daily dimension updates, CDC event stream deduplication."
+syntax:
+  language: "sql"
+  filename: "merge_upsert_demo.sql"
+  code: |
+    -- Standard ANSI SQL / Snowflake / Delta Lake MERGE INTO Statement
+    MERGE INTO enterprise_dw.dim_customer AS target
+    USING enterprise_staging.stg_incoming_customers AS source
+    ON target.customer_id = source.customer_id
+
+    -- 1. Update existing records when business attributes change
+    WHEN MATCHED AND (target.email <> source.email OR target.status <> source.status) THEN
+        UPDATE SET 
+            target.email = source.email,
+            target.status = source.status,
+            target.updated_at = CURRENT_TIMESTAMP
+
+    -- 2. Insert brand new customer records
+    WHEN NOT MATCHED THEN
+        INSERT (customer_id, customer_name, email, status, created_at, updated_at)
+        VALUES (source.customer_id, source.customer_name, source.email, source.status, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+  explanation: "Exhibits ANSI SQL MERGE statement updating matching rows and inserting new unmatched rows atomically."
+realWorldExample: |
+  Industry: FinTech & Digital Payments.
+  Business Problem: A payment platform updated user account balances using two separate procedural SQL statements: `UPDATE balances ...` followed by `INSERT INTO balances ...`. Under high concurrent load, race conditions occurred between the two statements, resulting in duplicate account rows and corrupted ledger balances.
+  Technical Solution: Data engineers refactored the pipeline to use an atomic **`MERGE INTO` statement**. Updating and inserting in a single transactional pass eliminated race conditions, prevented duplicate account creation, and reduced incremental batch load execution times by 65%.
+diagram:
+  type: "mermaid"
+  caption: "MERGE INTO Flow: Matching source rows against target table to execute UPDATE or INSERT atomically."
+  mermaid: |
+    graph TD
+        subgraph Input_Data["Incoming Source Stream / Staging Table"]
+            S1["Source Row: ID 1001 (Existing, Email Changed)"]
+            S2["Source Row: ID 1002 (Brand New Customer)"]
+        end
+
+        subgraph Merge_Engine["MERGE INTO Target Table ON target.id = source.id"]
+            E{"Match Found in Target?"}
+            S1 & S2 --> E
+        end
+
+        subgraph Actions["Atomic Target Mutations"]
+            U["WHEN MATCHED -> UPDATE target SET email = source.email"]
+            I["WHEN NOT MATCHED -> INSERT (id, name, email)..."]
+            E -- "YES (ID 1001)" --> U
+            E -- "NO (ID 1002)" --> I
+        end
+
+        style Input_Data fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Merge_Engine fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Actions fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Deduplicate the source staging dataset on the join key **before** executing `MERGE INTO` to prevent non-deterministic match errors."
+  - "✔ Include partition pruning predicates in the `ON` clause (`ON target.date = source.date AND target.id = source.id`) to prune target micro-partitions."
+  - "✔ Use `WHEN MATCHED AND (target.col <> source.col)` to prevent unnecessary updates to unchanged rows."
+  - "✔ Leverage dbt incremental models with `incremental_strategy='merge'` for automated upserts."
+  - "✔ Keep `MERGE` join keys simple and indexed (e.g. integer primary key or hash key)."
+commonMistakes:
+  - mistake: "Passing duplicate join keys in the incoming source dataset to a `MERGE` statement."
+    whyIncorrect: "Causes a runtime database error (*'ON search condition matched multiple rows in source'*)."
+  - mistake: "Executing `MERGE` without specifying partition filter predicates on partitioned target tables."
+    whyIncorrect: "Forces a full table scan across all historical partitions in Snowflake/Delta Lake, inflating query cost by 100x."
+  - mistake: "Updating columns in `WHEN MATCHED` when values have not changed."
+    whyIncorrect: "Triggers unnecessary physical disk page rewrites, increasing I/O write amplification."
+  - mistake: "Using procedural 2-step `UPDATE` + `INSERT` scripts instead of atomic `MERGE`."
+    whyIncorrect: "Introduces race conditions and risk of partial pipeline failures."
+performanceTips:
+  - "In Delta Lake / Databricks, `MERGE` uses **Dynamic Partition Pruning** and Low Shuffle Merge algorithms to rewrite only affected Parquet files."
+  - "In Snowflake, adding `AND target.updated_at < source.updated_at` prevents overwriting target records with older out-of-order source data."
+  - "Pre-sorting incoming source data by the `ON` join key accelerates Merge Join execution."
+  - "In PostgreSQL 15+, `MERGE` is natively supported alongside `INSERT ... ON CONFLICT (id) DO UPDATE`."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is a `MERGE` statement (or UPSERT) in SQL, and why is it preferred over separate `UPDATE` and `INSERT` statements?"
+    whyInterviewersAsk: "Tests knowledge of incremental ETL, atomic transaction operations, and race condition prevention."
+    answer: |
+      A **`MERGE` statement** (also called an **UPSERT** for Update/Insert) is an atomic DML statement that synchronizes a target table with a source dataset by executing `UPDATE` and `INSERT` operations in a single unified pass.
+
+      **Syntax Structure**:
+      `MERGE INTO target USING source ON target.id = source.id`
+      - `WHEN MATCHED`: Executes `UPDATE` (or `DELETE`).
+      - `WHEN NOT MATCHED`: Executes `INSERT`.
+
+      **Why It Is Preferred Over Separate UPDATE + INSERT**:
+      1. **Atomicity & Race Condition Prevention**: Separate `UPDATE` and `INSERT` queries can fail midway or encounter race conditions where concurrent writers insert duplicate keys between the two statements. `MERGE` executes as an atomic transaction.
+      2. **50% Disk I/O Reduction**: Running separate statements reads the target table twice. `MERGE` reads the target table once, evaluating matches and executing mutations in a single scan.
+      3. **Simplified Pipeline Code**: Replaces complex procedural control blocks with standard declarative ANSI SQL.
+    candidateMistakes: "Claiming MERGE runs slower than two separate UPDATE and INSERT queries."
+    followUpQuestions:
+      - "What causes the 'MERGE matched multiple rows' error?"
+      - "How does dbt use MERGE in incremental models?"
+    tips: "Explain: MERGE = Atomic UPSERT statement. Evaluates `WHEN MATCHED -> UPDATE` and `WHEN NOT MATCHED -> INSERT` in a single pass. Eliminates race conditions and cuts I/O scans by 50%."
+
+  - level: "Intermediate"
+    question: "Why does a `MERGE` statement fail with 'ON search condition matched multiple rows in source', and how do you prevent it?"
+    whyInterviewersAsk: "Evaluates candidate technical troubleshooting skills in handling source data duplication, join non-determinism, and staging deduplication."
+    answer: |
+      The error **`"ON search condition matched multiple rows in source table"`** is a fundamental safety guardrail enforced by ANSI SQL database engines during a `MERGE` operation.
+
+      **Why It Fails**:
+      A `MERGE` statement requires that **each target row matches AT MOST ONE source row**.
+      If the incoming source staging table contains **duplicate join keys** (e.g., two rows for `customer_id = 100` with different names `'Alice'` and `'Alicia'`), the database engine cannot deterministically decide which source row should update the single target row. To prevent corrupting data non-deterministically, the engine aborts the transaction.
+
+      **How to Prevent It (Staging Deduplication)**:
+      Before running `MERGE`, ensure the source staging dataset is strictly **deduplicated on the join key** using a CTE with `ROW_NUMBER()`:
+      ```sql
+      WITH deduped_source AS (
+          SELECT *,
+                 ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY updated_at DESC) AS rn
+          FROM enterprise_staging.stg_incoming_customers
+      )
+      MERGE INTO enterprise_dw.dim_customer AS target
+      USING (SELECT * FROM deduped_source WHERE rn = 1) AS source
+      ON target.customer_id = source.customer_id
+      WHEN MATCHED THEN UPDATE SET target.email = source.email
+      WHEN NOT MATCHED THEN INSERT (customer_id, email) VALUES (source.customer_id, source.email);
+      ```
+    candidateMistakes: "Attempting to fix the error by adding hints or disabling database safety checks instead of deduplicating the source staging data."
+    followUpQuestions:
+      - "How do window functions like `ROW_NUMBER()` resolve duplicate CDC events?"
+      - "What is `incremental_strategy='merge'` in dbt?"
+    tips: "Detail: 1) Error occurs because 2+ source rows match 1 target row (non-deterministic update). 2) Fix: Deduplicate incoming staging source using `ROW_NUMBER() OVER (PARTITION BY key ORDER BY updated_at DESC) WHERE rn = 1` before running `MERGE`."
+
+  - level: "Senior"
+    question: "Scenario: A 10-terabyte Delta Lake / Snowflake fact table suffers severe performance degradation during nightly incremental `MERGE` operations, taking 3 hours to complete. How do you optimize `MERGE` execution performance?"
+    whyInterviewersAsk: "Tests senior data architect leadership in optimizing cloud data warehouse MERGE performance, partition pruning, Low Shuffle Merge, and file layout tuning."
+    answer: |
+      A 3-hour `MERGE` execution over a 10-terabyte table occurs because the database optimizer is forced to execute a **Full Table Scan across all physical storage files (micro-partitions)** to search for matching join keys.
+
+      Here is how I systematically optimize cloud data warehouse `MERGE` performance:
+
+      **1. Enable Target Partition Pruning in the `ON` Clause**:
+         - If the 10 TB target table is partitioned or clustered by `sales_date`:
+         - Add a partition boundary filter to the `MERGE` `ON` predicate using incoming source min/max date bounds:
+           ```sql
+           MERGE INTO enterprise_dw.fact_sales AS target
+           USING staging_sales AS source
+           ON target.sales_date = source.sales_date                       -- Partition Pruning Predicate!
+          AND target.transaction_id = source.transaction_id
+           WHEN MATCHED THEN UPDATE SET ...
+           WHEN NOT MATCHED THEN INSERT ...;
+           ```
+         - **Impact**: The engine inspects metadata and scans ONLY the 1-day storage partition matching incoming data, skipping 99.9% of historical files (e.g. scanning 10 GB instead of 10 TB!).
+
+      **2. Deduplicate and Co-Locate Source Staging Data**:
+         - Pre-sort and cluster incoming source staging data by the join key before executing `MERGE`. This allows the engine to use fast **Local Hash / Merge Joins** instead of expensive distributed network shuffles.
+
+      **3. Restrict `WHEN MATCHED` Updates to Changed Rows**:
+         - Add a filter checking if values actually changed: `WHEN MATCHED AND (target.val <> source.val)`. This prevents rewriting target storage files when attribute values are identical.
+
+      **4. Enable Low Shuffle Merge / Dynamic File Pruning (Databricks / Snowflake)**:
+         - In Databricks, enable `spark.databricks.delta.merge.optimizeInsert = true` and Low Shuffle Merge, which isolates changed Parquet files without rewriting untouched files in the same partition.
+
+      Enforcing partition pruning in the `ON` clause and adding attribute diff checks drops `MERGE` execution times from 3 hours to 45 seconds while reducing compute credit costs by 95%.
+    candidateMistakes: "Increasing cluster compute size (scaling up warehouse RAM/CPU) without adding partition pruning predicates to the `MERGE` `ON` clause."
+    followUpQuestions:
+      - "How does Delta Lake Low Shuffle Merge optimize Parquet file rewrites?"
+      - "What is `incremental_strategy='insert_overwrite'` as an alternative to `merge`?"
+    tips: "Structure around: 1) Root Cause: Full table scan over 10 TB because `ON` clause lacks partition keys. 2) Add partition key to `ON` clause (`ON target.date = source.date AND target.id = source.id`) for 99.9% Metadata Partition Pruning. 3) Add diff checks `WHEN MATCHED AND target.val <> source.val`. 4) Reduces runtime from 3h to 45s."
+---

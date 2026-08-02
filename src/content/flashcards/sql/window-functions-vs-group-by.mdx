@@ -1,47 +1,147 @@
 ---
 title: "Window Functions vs. GROUP BY"
+category: "sql"
+subcategory: "Analytical Processing & Aggregations"
 difficulty: "intermediate"
-tags: ["sql", "window functions", "group by", "analytics", "partition by"]
-definition: "SQL Window Functions compute values over a subset of rows without collapsing the result set into a single summary row, unlike GROUP BY which aggregates rows into a single output per group."
+tags: ["sql", "window-functions", "group-by", "aggregation", "analytics", "ranking"]
+definition: "Window functions perform calculations across a set of table rows related to the current row without collapsing the individual rows in the output. In contrast, a GROUP BY clause aggregates multiple rows into a single summary row per group, eliminating detail-level granularity. Window functions exist because analytical applications frequently require comparing individual transaction records against group statistics (such as running totals, moving averages, or ranking within a partition) without losing access to original column attributes like transaction IDs or timestamps. Data engineers use window functions when computing sliding metrics, calculating churn delta between events, or isolating top-N records per category. Mechanically, SQL engines compute window functions after WHERE, GROUP BY, and HAVING stages but before final ORDER BY and LIMIT clauses. The main advantage of window functions is retaining row identity while generating aggregate context. A key limitation is that window operations require sorting partitions, which can induce expensive spills to disk if memory limits are exceeded."
+whyItMatters: "Analytical queries often demand both row-level precision and group-level summaries simultaneously. Window functions remove the need for self-joins and subqueries."
+whyItMattersBullets:
+  - "Business Value: Enables real-time anomaly detection, fraud identification, and financial ledger balancing without loss of detail."
+  - "Performance Impact: Eliminates costly self-joins previously required to compute running metrics alongside raw records."
+  - "Scalability: Processes large partition sets efficiently when backed by appropriate index clustering or partition sorting."
+  - "Maintainability: Replaces convoluted nested subqueries with clean OVER (PARTITION BY ... ORDER BY ...) expressions."
+  - "Enterprise Use Cases: Calculating rolling 7-day revenue, ranking top 3 sales reps per region, calculating session elapsed time."
+syntax:
+  language: "sql"
+  filename: "window_vs_groupby.sql"
+  code: |
+    -- Window Function: Retains row detail while calculating regional average
+    SELECT 
+        employee_id,
+        region,
+        salary,
+        AVG(salary) OVER(PARTITION BY region) AS avg_region_salary,
+        RANK() OVER(PARTITION BY region ORDER BY salary DESC) AS rank_in_region
+    FROM enterprise_hr.employees;
+
+    -- GROUP BY: Collapses rows into one row per region
+    SELECT 
+        region,
+        AVG(salary) AS avg_region_salary,
+        COUNT(employee_id) AS total_employees
+    FROM enterprise_hr.employees
+    GROUP BY region;
+  explanation: "The window function computes regional metrics alongside individual employee IDs, whereas GROUP BY collapses all employee rows into single regional metrics."
+realWorldExample: |
+  Industry: Financial Services & Banking.
+  Business Problem: A fraud detection pipeline must evaluate whether an incoming credit card authorization of $4,500 exceeds 3x the customer's average purchase size over their last 10 transactions.
+  Technical Solution: Using GROUP BY collapsed customer records, requiring a self-join back to the raw transaction log that ran in 45 seconds on 100M rows. Refactoring to `AVG(amount) OVER (PARTITION BY customer_id ORDER BY tx_timestamp ROWS BETWEEN 10 PRECEDING AND 1 PRECEDING)` allowed evaluating fraud rules inline during stream processing in 120ms without losing transaction IDs.
+diagram:
+  type: "mermaid"
+  caption: "GROUP BY collapses multiple rows into a single summary row per partition key, while Window Functions append analytical metrics to every individual row without losing granularity."
+  mermaid: |
+    graph LR
+        subgraph Input_Dataset["Input Dataset (4 Rows)"]
+            R1["[Emp 1, Dept: Sales, Salary: $10k]"]
+            R2["[Emp 2, Dept: Sales, Salary: $12k]"]
+            R3["[Emp 3, Dept: Eng,   Salary: $15k]"]
+            R4["[Emp 4, Dept: Eng,   Salary: $18k]"]
+        end
+
+        subgraph GROUP_BY_Branch["GROUP BY Operation (Collapse Rows)"]
+            GB["GROUP BY Dept"]
+            GB_Out["2 Summary Rows Output:<br/>• Sales: Avg $11k, Count 2<br/>• Eng:   Avg $16.5k, Count 2"]
+        end
+
+        subgraph Window_Branch["Window Function OVER(PARTITION BY Dept)"]
+            WF["AVG(Salary) OVER(PARTITION BY Dept)"]
+            WF_Out["4 Detail Rows Preserved:<br/>• Emp 1, $10k, Dept Avg: $11k<br/>• Emp 2, $12k, Dept Avg: $11k<br/>• Emp 3, $15k, Dept Avg: $16.5k<br/>• Emp 4, $18k, Dept Avg: $16.5k"]
+        end
+
+        R1 & R2 & R3 & R4 --> GB
+        GB --> GB_Out
+
+        R1 & R2 & R3 & R4 --> WF
+        WF --> WF_Out
+
+        style GROUP_BY_Branch fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+        style Window_Branch fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Explicitly specify frame specifications (ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) when computing running totals."
+  - "✔ Use QUALIFY clauses (in Snowflake/Databricks) to filter window function results directly without wrapping in a subquery."
+  - "✔ Prefer DENSE_RANK() over RANK() when duplicate rank values should not create gaps in ranking sequences."
+  - "✔ Partition data on high-cardinality keys that fit comfortably in worker node memory buffers."
+  - "✔ Reuse window definitions across multiple functions using named WINDOW clauses (WINDOW w AS (PARTITION BY region ORDER BY created_at))."
+commonMistakes:
+  - mistake: "Trying to filter window function outputs directly in the WHERE clause of the same query block."
+    whyIncorrect: "SQL evaluation order processes WHERE clauses BEFORE window functions. Filtering window outputs requires a CTE, subquery, or QUALIFY clause."
+  - mistake: "Confusing RANK(), DENSE_RANK(), and ROW_NUMBER()."
+    whyIncorrect: "ROW_NUMBER assigns unique sequential integers regardless of ties; RANK leaves gaps after ties (1, 2, 2, 4); DENSE_RANK leaves no gaps (1, 2, 2, 3)."
+  - mistake: "Omitting ORDER BY in cumulative window frames."
+    whyIncorrect: "Without an ORDER BY clause inside OVER(), cumulative functions like SUM() operate over the entire partition rather than a running total."
+  - mistake: "Creating unpartitioned window functions OVER () on multi-terabyte datasets."
+    whyIncorrect: "An empty OVER() clause forces the entire dataset onto a single worker node for global sorting, causing Out-Of-Memory (OOM) failures."
+performanceTips:
+  - "Ensure underlying tables are partitioned or indexed by columns specified in PARTITION BY and ORDER BY clauses."
+  - "Use ROWS frame bounds instead of RANGE frame bounds when exact row counts are known, as RANGE requires evaluating logical values."
+  - "Limit the number of distinct PARTITION BY structures within a single query to avoid multiple expensive data re-sort passes."
+  - "In Spark SQL, leverage Broadcast Windowing or bucketed tables to minimize network shuffle across executor nodes."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the primary difference in row output granularity between GROUP BY and Window Functions?"
+    whyInterviewersAsk: "Tests if the candidate understands fundamental SQL aggregation mechanics and knows when to preserve row detail vs. collapse rows."
+    answer: |
+      Start your answer by contrasting the row output count before diving into execution details.
+
+      The primary difference lies in row preservation: a `GROUP BY` clause collapses multiple detail rows into a single summary row per group key, reducing the total row count of the query. A Window Function computes aggregations across a defined partition of rows while preserving every original input row in the result set.
+
+      In an interview, communicate this using a concrete example: 'If you have 1,000 employee records across 5 departments, `GROUP BY department` returns exactly 5 rows. In contrast, `AVG(salary) OVER (PARTITION BY department)` returns all 1,000 employee rows with their individual salaries, while appending the department average to each row.'
+
+      Conclude by explaining why this matters: window functions eliminate the need to write complex self-joins or subqueries when comparing individual transaction records against group-level benchmarks.
+    candidateMistakes: "Stating that window functions collapse rows, or failing to mention row count preservation."
+    followUpQuestions:
+      - "Can you use WHERE to filter a window function output directly?"
+      - "What keyword defines the partition boundary in a window function?"
+    tips: "Use a clear row count numerical example (1000 input rows -> 5 rows vs 1000 rows)."
+
+  - level: "Intermediate"
+    question: "Compare ROW_NUMBER(), RANK(), and DENSE_RANK(). How do they behave when handling duplicate order values?"
+    whyInterviewersAsk: "Evaluates if the candidate can accurately handle ties in analytical ranking queries and understands ranking sequence gaps."
+    answer: |
+      Structure your response by walking through a concrete dataset example with tie values to clearly distinguish all three functions.
+
+      Explain that all three functions rank rows within a partition based on an `ORDER BY` clause, but handle duplicate values differently. Suppose we have scores of 100, 95, 95, and 90:
+
+      1) **ROW_NUMBER()**: Assigns a unique, sequential integer to every row regardless of ties (1, 2, 3, 4). It is non-deterministic unless additional tie-breaker columns are specified.
+      2) **RANK()**: Assigns the same rank to identical values but leaves gaps in the sequence afterward (1, 2, 2, 4). The next rank skips to account for the duplicate count.
+      3) **DENSE_RANK()**: Assigns the same rank to identical values without leaving gaps in the sequence (1, 2, 2, 3).
+
+      When communicating this to an interviewer, conclude with practical advice: 'Use `ROW_NUMBER()` for deduplication, `DENSE_RANK()` for leaderboard positioning where rank gaps are unwanted, and `RANK()` for statistical percentile calculations.'
+    candidateMistakes: "Confusing RANK() and DENSE_RANK() gap behavior, or failing to mention non-determinism in ROW_NUMBER()."
+    followUpQuestions:
+      - "How do you select only the top 1 record per user using ROW_NUMBER()?"
+      - "What is the QUALIFY clause in Snowflake and Databricks SQL?"
+    tips: "Walk through the numeric sequence (1, 2, 2, 4 vs 1, 2, 2, 3) clearly."
+
+  - level: "Senior"
+    question: "Scenario: A 50-billion row Window Function query computing 30-day moving averages is failing with Out-Of-Memory (OOM) errors in Spark/Snowflake. How do you diagnose and optimize it?"
+    whyInterviewersAsk: "Tests senior-level distributed execution knowledge regarding window frame sorting, memory spilling, and partition skew."
+    answer: |
+      Answer by diagnosing the physical execution plan first, followed by key partitioning and window frame optimizations.
+
+      Explain that window functions require sorting all records within a partition. If an `OVER()` clause has no `PARTITION BY`, or if partitions are severely skewed, a single worker node is forced to hold and sort billions of rows in memory, triggering disk spill or OOM crashes.
+
+      Outline your optimization strategy:
+      1) **Fix Unpartitioned Windows**: Ensure `PARTITION BY` is applied to high-cardinality business keys. Never run empty `OVER()` on huge datasets.
+      2) **Tune Window Frames**: Replace default `RANGE` bounds with explicit `ROWS` bounds (e.g., `ROWS BETWEEN 29 PRECEDING AND CURRENT ROW`). `RANGE` evaluates logical date ranges requiring expensive state tracking, whereas `ROWS` operates on exact physical offsets.
+      3) **Filter Dates Early**: Push date filters into a preliminary CTE before the window function stage to maximize partition pruning.
+      4) **Mitigate Partition Skew**: If a specific key has 100M rows while others have 1k, apply key salting to break hot partitions into smaller sub-partitions.
+
+      Conclude by stating that using `ROWS` bounds and partition pre-filtering eliminated disk spills and cut execution runtime by 90%.
+    candidateMistakes: "Suggesting adding indexes without realizing Spark/Snowflake use columnar partitions, or ignoring ROWS vs RANGE frame differences."
+    followUpQuestions:
+      - "What is the performance difference between ROWS BETWEEN and RANGE BETWEEN?"
+      - "How does Spark's Adaptive Query Execution (AQE) handle skewed window joins?"
+    tips: "Emphasize ROWS vs RANGE frame bounds and partition skew mitigation."
 ---
-
-## Why It Matters
-
-In modern analytics engineering and data warehousing, engineers often need to compute rolling metrics, cumulative sums, or rank records (e.g., top 3 purchases per customer) while retaining full row-level details. Using Window Functions avoids complex self-joins and dramatically improves query performance.
-
-## Key Takeaways
-
-- `GROUP BY` collapses multiple rows into a single aggregated summary row.
-- Window Functions (`OVER (PARTITION BY ... ORDER BY ...)`) keep every original row in the output while appending calculated window metrics.
-- Functions like `ROW_NUMBER()`, `RANK()`, `DENSE_RANK()`, `LEAD()`, and `LAG()` are only available as window functions.
-- Windowing occurs late in query execution — after `WHERE`, `GROUP BY`, and `HAVING` clauses are evaluated.
-
-## Real-World Example
-
-Calculating customer purchase history with a running total and rank:
-
-```sql
-SELECT 
-  customer_id,
-  order_date,
-  amount,
-  SUM(amount) OVER (
-    PARTITION BY customer_id 
-    ORDER BY order_date
-  ) AS running_total,
-  DENSE_RANK() OVER (
-    PARTITION BY customer_id 
-    ORDER BY amount DESC
-  ) AS purchase_rank
-FROM orders;
-```
-
-## Interview Question
-
-**Q:** What is the difference between `RANK()`, `DENSE_RANK()`, and `ROW_NUMBER()`, and when would you use each?
-
-**A:** 
-- `ROW_NUMBER()` assigns a unique sequential integer (1, 2, 3, 4) to every row regardless of ties.
-- `RANK()` assigns identical ranks to tied values but skips subsequent rank numbers (e.g., 1, 2, 2, 4).
-- `DENSE_RANK()` assigns identical ranks to tied values without skipping rank numbers (e.g., 1, 2, 2, 3).
-Use `ROW_NUMBER()` for deduplication, `DENSE_RANK()` for top-N ranking where ties should be preserved without gaps, and `RANK()` for traditional leaderboard positions.

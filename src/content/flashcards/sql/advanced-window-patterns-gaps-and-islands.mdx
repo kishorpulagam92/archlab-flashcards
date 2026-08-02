@@ -1,0 +1,208 @@
+---
+title: "Advanced Window Patterns: Gaps and Islands Problem"
+category: "sql"
+subcategory: "Window Functions & Analytical SQL"
+difficulty: "advanced"
+tags: ["sql", "gaps-and-islands", "window-patterns", "consecutive-ranges", "sessionization", "advanced-sql"]
+definition: "The **Gaps and Islands Problem** is a classic advanced SQL analytical pattern used to identify contiguous sequences of data (**Islands**) separated by missing intervals or state changes (**Gaps**) within time-series and transaction logs. Finding 'Islands' involves grouping consecutive related rows—such as identifying consecutive days a user logged into an app, contiguous date ranges an employee was on active status, or uninterrupted server uptime intervals. Finding 'Gaps' involves identifying missing sequences—such as missing invoice numbers or missing log timestamps. Solving the Islands problem using Window Functions relies on a fundamental mathematical property: subtracting a sequential `ROW_NUMBER()` from a sorted date or sequence number (`date_column - ROW_NUMBER() OVER(ORDER BY date_column)`) produces a **constant grouping value (Island ID)** for all consecutive rows! Rows within the same contiguous island generate the exact same constant value, allowing data engineers to collapse consecutive sequences using a standard `GROUP BY` clause. Data engineers use Gaps and Islands to calculate customer streak gamification, audit missing transaction IDs, and track subscription renewal ranges."
+whyItMatters: "Solving Gaps and Islands identifies contiguous date streaks and missing sequence gaps in single set-based SQL queries."
+whyItMattersBullets:
+  - "Business Value: Calculates customer login streaks, subscription active ranges, and missing invoice audit numbers."
+  - "Performance Impact: Replaces complex procedural loops and cursors with a single 2-stage $O(N)$ streaming window pass."
+  - "Scalability: Processes multi-billion record time-series logs across distributed data warehouses."
+  - "Maintainability: Centralizes complex streak identification logic into clean, declarative ANSI SQL patterns."
+  - "Enterprise Use Cases: User login streak tracking, hotel room availability ranges, missing invoice number detection."
+syntax:
+  language: "sql"
+  filename: "gaps_and_islands_demo.sql"
+  code: |
+    -- Identifying Contiguous Login Streaks (Islands Problem) via ROW_NUMBER() Difference
+    WITH UniqueLogins AS (
+        -- Step 1: Deduplicate multiple logins on the same day
+        SELECT DISTINCT user_id, login_date
+        FROM enterprise_analytics.user_logins
+    ),
+    GroupedIslands AS (
+        -- Step 2: Subtract ROW_NUMBER() from login_date to generate a constant Island Group ID!
+        SELECT 
+            user_id,
+            login_date,
+            -- Magic Formula: login_date - ROW_NUMBER() produces identical date for consecutive days!
+            login_date - (ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY login_date) * INTERVAL '1 day') AS island_group_id
+        FROM UniqueLogins
+    )
+    -- Step 3: Group by island_group_id to collapse contiguous streaks!
+    SELECT 
+        user_id,
+        MIN(login_date) AS streak_start_date,
+        MAX(login_date) AS streak_end_date,
+        COUNT(*) AS streak_duration_days
+    FROM GroupedIslands
+    GROUP BY user_id, island_group_id
+    HAVING COUNT(*) >= 3                                      -- Filter streaks of 3+ consecutive days!
+    ORDER BY user_id, streak_start_date;
+  explanation: "Exhibits the classic ROW_NUMBER() subtraction trick to solve the Islands problem."
+realWorldExample: |
+  Industry: EdTech & Gamification Analytics.
+  Business Problem: A language learning app wanted to award badges to users who completed learning activities for 7 consecutive days (Streak Tracking). A developer wrote a 200-line procedural PL/SQL cursor loop that iterated through user activity logs row by row. Over 10 million active users, the nightly batch cursor job took 4 hours and failed repeatedly.
+  Technical Solution: Data engineers replaced the procedural cursor script with a 15-line **Gaps and Islands Window Query** (`date - ROW_NUMBER()`). The query identified all 7-day contiguous login streaks in RAM in a single streaming pass, dropping execution time from 4 hours to 8 seconds.
+diagram:
+  type: "mermaid"
+  caption: "Gaps and Islands Mechanics: Subtracting ROW_NUMBER() from Date generates constant Island Group IDs."
+  mermaid: |
+    graph TD
+        subgraph Raw_Dates["Raw Login Dates"]
+            D1["Jan 10 (Row 1)"]
+            D2["Jan 11 (Row 2)"]
+            D3["Jan 12 (Row 3)"]
+            GAP["GAP: Jan 13 Missing!"]
+            D4["Jan 14 (Row 4)"]
+            D5["Jan 15 (Row 5)"]
+        end
+
+        subgraph Magic_Formula["Date - ROW_NUMBER()"]
+            F1["Jan 10 - 1 day = Jan 9 (Island A)"]
+            F2["Jan 11 - 2 days = Jan 9 (Island A)"]
+            F3["Jan 12 - 3 days = Jan 9 (Island A)"]
+            F4["Jan 14 - 4 days = Jan 10 (Island B!)"]
+            F5["Jan 15 - 5 days = Jan 10 (Island B!)"]
+        end
+
+        subgraph Group_By_Result["GROUP BY Island Group ID"]
+            OUT1["Island A: Jan 10 to Jan 12 (3-Day Streak!)"]
+            OUT2["Island B: Jan 14 to Jan 15 (2-Day Streak!)"]
+        end
+
+        D1 & D2 & D3 --> F1 & F2 & F3 --> OUT1
+        D4 & D5 --> F4 & F5 --> OUT2
+
+        style Raw_Dates fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Magic_Formula fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Group_By_Result fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Deduplicate multiple events occurring on the same day (`DISTINCT user_id, date`) *before* applying the Gaps and Islands formula."
+  - "✔ Use the **`date - ROW_NUMBER()`** subtraction trick for simple consecutive date/integer sequences."
+  - "✔ Use the **`LAG()` State Change pattern** (flagging state transitions and executing a cumulative `SUM()`) for status-based islands."
+  - "✔ Filter output streaks in `HAVING COUNT(*) >= N` to isolate long-duration streaks."
+  - "✔ Index `(user_id, date)` to allow the window scan to run without an explicit sorting pass."
+commonMistakes:
+  - mistake: "Forgetting to deduplicate multiple rows on the same date before calculating ROW_NUMBER()."
+    whyIncorrect: "Multiple rows on the same date increment `ROW_NUMBER()`, corrupting the `date - ROW_NUMBER()` constant calculation."
+  - mistake: "Attempting to solve Gaps and Islands using procedural cursor loops in modern data warehouses."
+    whyIncorrect: "Cursors execute row-by-row, running 1,000x slower than set-based window queries."
+  - mistake: "Confusing the Gaps Problem (finding missing numbers/dates) with the Islands Problem (finding contiguous ranges)."
+    whyIncorrect: "The Gaps problem compares `LEAD(id) - id > 1`; the Islands problem groups contiguous sequences using `date - ROW_NUMBER()`."
+  - mistake: "Forgetting to account for timezones when casting timestamps to dates."
+    whyIncorrect: "Shifting timestamps across midnight boundaries due to un-normalized timezones splits valid streaks."
+performanceTips:
+  - "The `date - ROW_NUMBER()` formula executes in a single streaming window pass ($O(N log N)$ sort + $O(N)$ scan)."
+  - "In PostgreSQL, date subtraction (`date - integer`) yields a clean `date` output."
+  - "In Snowflake and BigQuery, `DATEADD(day, -ROW_NUMBER(), date)` achieves identical sub-second vectorization."
+  - "Pre-aggregate daily activity logs in Silver layer tables to make streak calculations sub-second."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the Gaps and Islands problem in SQL analytics?"
+    whyInterviewersAsk: "Tests knowledge of advanced SQL analytical patterns, consecutive sequence tracking, and time-series logic."
+    answer: |
+      The **Gaps and Islands Problem** is a classic SQL pattern for analyzing sequences in time-series or transactional logs:
+
+      - **Islands**: Represent **contiguous ranges of consecutive data** without interruption (e.g. a user logging into an app for 5 consecutive days: Jan 10, 11, 12, 13, 14).
+      - **Gaps**: Represent **missing records or intervals** that break a sequence (e.g. Jan 15 is missing, breaking the streak).
+
+      Common business applications include:
+      1. **Streak Gamification**: Tracking user daily active login streaks.
+      2. **Audit Verification**: Finding missing invoice or check numbers (`Gaps`).
+      3. **Status Duration Tracking**: Finding contiguous date ranges an employee or server was in an 'Active' state (`Islands`).
+    candidateMistakes: "Failing to explain the difference between finding contiguous ranges (Islands) vs missing numbers (Gaps)."
+    followUpQuestions:
+      - "How do you calculate Islands using ROW_NUMBER()?"
+      - "How do you find Gaps using LEAD()?"
+    tips: "Explain: Islands = Contiguous ranges of consecutive data. Gaps = Missing numbers/dates breaking the sequence."
+
+  - level: "Intermediate"
+    question: "Explain the mathematical trick: How does `date - ROW_NUMBER()` group contiguous consecutive dates into Islands?"
+    whyInterviewersAsk: "Evaluates candidate deep technical understanding of sequence offset arithmetic and window grouping."
+    answer: |
+      The `date - ROW_NUMBER()` trick relies on a simple mathematical rule:
+
+      *If two sequences increase at the exact same rate (+1 per step), the difference between them remains CONSTANT.*
+
+      Let's trace consecutive dates vs `ROW_NUMBER()`:
+
+      | Login Date | ROW_NUMBER() | `Date - ROW_NUMBER()` | Island Group ID |
+      | :--- | :--- | :--- | :--- |
+      | **Jan 10** | 1 | Jan 10 - 1 day | **Jan 9** |
+      | **Jan 11** | 2 | Jan 11 - 2 days | **Jan 9** |
+      | **Jan 12** | 3 | Jan 12 - 3 days | **Jan 9** |
+      | *Jan 13 (GAP)* | - | - | - |
+      | **Jan 14** | 4 | Jan 14 - 4 days | **Jan 10** |
+      | **Jan 15** | 5 | Jan 15 - 5 days | **Jan 10** |
+
+      **Why It Works**:
+      - For the contiguous sequence (Jan 10, 11, 12), both the date and `ROW_NUMBER()` increment by 1 each day. Subtracting `ROW_NUMBER()` produces the **exact same constant date (`Jan 9`)** for all 3 rows!
+      - When a gap occurs (Jan 13 missing), `ROW_NUMBER()` increments to 4 on Jan 14, but the date jumped by 2 days. The difference shifts to **`Jan 10`**, creating a NEW Island Group ID!
+
+      Now, simply `GROUP BY user_id, island_group_id` to aggregate `MIN(date)` (streak start), `MAX(date)` (streak end), and `COUNT(*)` (streak length)!
+    candidateMistakes: "Struggling to explain why the difference between two +1 incrementing sequences produces a constant."
+    followUpQuestions:
+      - "What happens if a user logs in twice on Jan 11? (Must run DISTINCT first!)."
+      - "How do you handle integer sequences instead of dates?"
+    tips: "Walk through example: Jan 10-1 = Jan 9, Jan 11-2 = Jan 9, Jan 12-3 = Jan 9 (Constant!). When gap occurs on Jan 14-4 = Jan 10 (New Group ID!)."
+
+  - level: "Senior"
+    question: "Scenario: A global telecommunications provider monitors 100 million IoT devices. You must write a SQL query to detect contiguous periods of 'OFFLINE' status for each device, ignoring brief intermittent reconnects under 2 minutes. How do you design this Advanced Islands solution?"
+    whyInterviewersAsk: "Tests senior data architect leadership in advanced state-machine window patterns, noise filtering, and time-series aggregation."
+    answer: |
+      This requires a **State-Machine Gaps and Islands Pattern** with noise filtering.
+
+      Here is the step-by-step engineering solution:
+
+      **Step 1: Noise Filtering (Filter Intermittent Reconnects)**
+      Pre-filter the raw telemetry to merge reconnects under 2 minutes, or filter out transient 'ONLINE' events shorter than 2 minutes using window duration flags.
+
+      **Step 2: Detect State Transitions using `LAG()`**
+      Identify rows where the status changes from 'ONLINE' to 'OFFLINE'. Assign a `1` when a new 'OFFLINE' state begins, else `0`:
+      ```sql
+      WITH StateChanges AS (
+          SELECT 
+              device_id,
+              status_timestamp,
+              device_status,
+              LAG(device_status) OVER (PARTITION BY device_id ORDER BY status_timestamp) AS prev_status,
+              CASE 
+                  WHEN device_status = 'OFFLINE' AND COALESCE(LAG(device_status) OVER (PARTITION BY device_id ORDER BY status_timestamp), 'ONLINE') = 'ONLINE' THEN 1
+                  ELSE 0
+              END AS is_state_change
+          FROM enterprise_telemetry.device_logs
+          WHERE device_status = 'OFFLINE'                     -- Focus on offline states
+      )
+      ```
+
+      **Step 3: Generate Island Group IDs via Cumulative `SUM()`**
+      Execute a cumulative sum `SUM(is_state_change)` to assign a unique, persistent **`island_id`** to each contiguous offline period:
+      ```sql
+      WITH IslandGroups AS (
+          SELECT 
+              device_id,
+              status_timestamp,
+              SUM(is_state_change) OVER (PARTITION BY device_id ORDER BY status_timestamp ROWS UNBOUNDED PRECEDING) AS island_id
+          FROM StateChanges
+      )
+      -- Step 4: Collapse Islands via GROUP BY
+      SELECT 
+          device_id,
+          MIN(status_timestamp) AS outage_start,
+          MAX(status_timestamp) AS outage_end,
+          DATEDIFF('minute', MIN(status_timestamp), MAX(status_timestamp)) AS outage_duration_minutes
+      FROM IslandGroups
+      GROUP BY device_id, island_id
+      HAVING DATEDIFF('minute', MIN(status_timestamp), MAX(status_timestamp)) >= 5;
+      ```
+
+      Combining state-change detection via `LAG()` with cumulative `SUM()` window grouping isolates complex offline outage islands across 100 million devices in sub-second execution.
+    candidateMistakes: "Attempting to use `date - ROW_NUMBER()` for irregular, non-daily timestamp logs (which requires the `LAG() + Cumulative SUM()` state change method instead)."
+    followUpQuestions:
+      - "Why does `date - ROW_NUMBER()` fail on irregular timestamp data?"
+      - "How does the `LAG() + Cumulative SUM()` pattern differ from sequence subtraction?"
+    tips: "Structure around: 1) Explain why `date - ROW_NUMBER()` fails on irregular timestamps. 2) Use `LAG()` to detect state change ('ONLINE' -> 'OFFLINE') = 1. 3) Execute cumulative `SUM(state_change) OVER(PARTITION BY device_id ORDER BY time)` to assign unique `island_id` for grouping."
+---

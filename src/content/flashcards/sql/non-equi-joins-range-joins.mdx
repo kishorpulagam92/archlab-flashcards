@@ -1,0 +1,173 @@
+---
+title: "Non-Equi Joins & Range-Based Joins"
+category: "sql"
+subcategory: "Relational Joins & Set Algebra"
+difficulty: "intermediate"
+tags: ["sql", "non-equi-joins", "range-joins", "between", "scd-type-2", "overlapping-intervals", "performance"]
+definition: "A **Non-Equi Join** is a relational join operation that matches rows between tables using inequality operators (`<`, `>`, `<=`, `>=`, `<>`, `BETWEEN ... AND`) rather than standard key equality (`=`). A specialized variant is the **Range-Based Join**, which matches an event timestamp or numeric value against a continuous upper and lower boundary range (`ON event_time BETWEEN start_time AND end_time`). Non-Equi joins exist because real-world enterprise data does not always correlate on exact primary key matches. In Slowly Changing Dimensions (SCD Type 2), transactional fact records must join to historical dimension versions based on whether the transaction timestamp falls within a dimension version's valid date window (`ON fact.date >= dim.effective_start AND fact.date < dim.effective_end`). Non-Equi joins are also essential for mapping numeric scores to salary grade bands, identifying overlapping booking intervals, and calculating sliding time windows. Data engineers use Range Joins in Kimball Star Schemas and FinTech auditing pipelines. Mechanically, standard Hash Joins cannot evaluate inequality predicates; database engines must use **Index Range Scans** or specialized **Sort-Merge / Band Join** algorithms. The primary advantage of Non-Equi joins is enabling point-in-time historical alignment; the primary limitation is high CPU and memory overhead if join ranges overlap broadly."
+whyItMatters: "Range-Based Non-Equi Joins enable point-in-time historical SCD Type 2 dimension lookups and interval matching."
+whyItMattersBullets:
+  - "Business Value: Guarantees accurate historical audit reporting (e.g. matching sales facts to historical customer addresses)."
+  - "Performance Impact: Range joins using half-open intervals (`>= AND <`) leverage B-Tree index seeks, avoiding $O(N^2)$ nested loops."
+  - "Scalability: Assembles complex interval logic across high-volume data lakehouses using optimized Band Joins."
+  - "Maintainability: Replaces complex procedural loops with clean declarative relational interval joins."
+  - "Enterprise Use Cases: SCD Type 2 point-in-time lookups, tax bracket mapping, hotel reservation overlap detection."
+syntax:
+  language: "sql"
+  filename: "non_equi_range_joins.sql"
+  code: |
+    -- 1. Point-in-Time SCD Type 2 Dimension Range Join (PostgreSQL / ANSI SQL)
+    -- Matches transaction facts to the exact historical dimension version active at transaction time!
+    SELECT 
+        f.transaction_id,
+        f.transaction_date,
+        f.amount,
+        d.customer_name,
+        d.customer_city_historical                          -- City customer lived in WHEN transaction occurred!
+    FROM enterprise_sales.fact_transactions f
+    JOIN enterprise_dw.dim_customer_scd2 d
+      ON f.customer_id = d.customer_id
+     AND f.transaction_date >= d.effective_start_date       -- Non-Equi Range Condition (Start Bound)
+     AND f.transaction_date <  d.effective_end_date;        -- Half-Open Range Condition (End Bound)
+
+    -- 2. Range Join for Tax Bracket Mapping
+    SELECT e.employee_name, e.salary, t.tax_rate
+    FROM enterprise_hr.employees e
+    JOIN enterprise_hr.tax_brackets t
+      ON e.salary BETWEEN t.min_salary AND t.max_salary;   -- Non-Equi BETWEEN join
+  explanation: "Exhibits point-in-time SCD Type 2 dimension range joins and numeric tax bracket mapping."
+realWorldExample: |
+  Industry: Retail Banking & Historical Audit Risk.
+  Business Problem: A bank needed to calculate historical credit risk for 50 million loan payments. Over 5 years, customer credit scores were updated monthly in an SCD Type 2 dimension table. Joining loan payments to current customer credit scores generated false risk audits because customers who had excellent credit 3 years ago were evaluated against their degraded current credit scores.
+  Technical Solution: Data engineers refactored the pipeline using a **Range-Based Non-Equi Join** (`ON payment_date >= effective_start AND payment_date < effective_end`). Payments matched the exact historical credit score active at the moment of payment, restoring 100% historical audit compliance.
+diagram:
+  type: "mermaid"
+  caption: "Range-Based Join: Matching a transaction timestamp to an active historical dimension interval."
+  mermaid: |
+    graph TD
+        subgraph Fact_Event["Transaction Fact Event"]
+            F["Fact #1001: Date = '2026-03-15' | Amount = $500"]
+        end
+
+        subgraph SCD2_Versions["SCD Type 2 Historical Dimension Versions"]
+            V1["Version 1: NY (2025-01-01 to 2026-01-01) -> No Match"]
+            V2["Version 2: London (2026-01-01 to 2026-06-01) -> MATCH!"]
+            V3["Version 3: Tokyo (2026-06-01 to 9999-12-31) -> No Match"]
+        end
+
+        subgraph Outcome["Joined Output Record"]
+            OUT["Joined Record: Amount $500 | Historical City: London"]
+        end
+
+        F --> V2 --> OUT
+
+        style Fact_Event fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style SCD2_Versions fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Outcome fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Use half-open intervals (`>= start AND < end`) for date range joins to prevent boundary overlap ambiguity."
+  - "✔ Always include an equality join condition (`ON f.customer_id = d.customer_id`) alongside range conditions to allow the CBO to build Hash Join buckets."
+  - "✔ Index the range boundary columns (`effective_start_date`, `effective_end_date`) using B-Tree indexes."
+  - "✔ Use high fallback dates (`'9999-12-31'`) for currently active SCD Type 2 rows to keep `< end_date` predicates simple."
+  - "✔ Test range joins for overlapping intervals to ensure a single fact record matches exactly 1 dimension version."
+commonMistakes:
+  - mistake: "Using `BETWEEN start AND end` for date range joins where end_date equals the next version's start_date."
+    whyIncorrect: "If `end_date` of Version 1 equals `start_date` of Version 2 (e.g. `'2026-01-01'`), `BETWEEN` matches BOTH versions, duplicating the fact row."
+  - mistake: "Executing Non-Equi Joins without any equality conditions on large tables."
+    whyIncorrect: "Forces the database engine to fall back to an $O(N \times M)$ Nested Loop join, resulting in severe CPU performance degradation."
+  - mistake: "Forgetting to handle open-ended active historical records (`NULL` end dates)."
+    whyIncorrect: "If `effective_end_date` is `NULL`, `fact_date < NULL` evaluates to `UNKNOWN` in 3VL, discarding active rows."
+  - mistake: "Joining transactional facts to current dimension tables instead of historical SCD Type 2 range tables."
+    whyIncorrect: "Evaluates historical events against current attributes, corrupting point-in-time financial and compliance audits."
+performanceTips:
+  - "Combining equality keys (`customer_id`) with range keys (`date BETWEEN ...`) allows engines to prune hash buckets before evaluating inequalities."
+  - "In Databricks Spark SQL, **Range Join Optimization (Band Joins)** accelerates interval joins by sorting partition keys."
+  - "In PostgreSQL, Range Types (`daterange`, `tsrange`) with GiST indexes evaluate overlapping intervals up to 100x faster than standard `BETWEEN` joins."
+  - "Using `COALESCE(end_date, '9999-12-31')` in joins handles open active records cleanly."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is a Non-Equi Join in SQL, and how does it differ from an Equi-Join?"
+    whyInterviewersAsk: "Tests fundamental knowledge of relational join operators, inequality matching, and real-world SQL use cases."
+    answer: |
+      The difference comes down to the comparison operators used in the join predicate (`ON` clause):
+
+      - **Equi-Join**: Uses strict **equality operators (`=`)** to match rows (e.g. `ON orders.customer_id = customers.id`). It is the standard join type used in 95% of queries.
+      - **Non-Equi Join**: Uses **inequality operators (`<`, `>`, `<=`, `>=`, `<>`, `BETWEEN`)** to match rows (e.g. `ON employees.salary BETWEEN tax_brackets.min_sal AND tax_brackets.max_sal`).
+
+      We use Non-Equi Joins when relational data does not share exact key matches. Common engineering use cases include:
+      1. **Point-in-Time Range Lookups**: Matching a transaction date to historical dimension effective date ranges (`SCD Type 2`).
+      2. **Band / Range Mapping**: Mapping numeric test scores to grade bands or salary brackets.
+      3. **Overlapping Interval Checks**: Checking if a hotel booking date overlaps with existing reservations.
+    candidateMistakes: "Claiming Non-Equi Joins are invalid SQL syntax or that joins must always use the equals (=) operator."
+    followUpQuestions:
+      - "Why can't standard Hash Joins evaluate pure inequality predicates?"
+      - "What is a Range-Based Join?"
+    tips: "Explain: Equi-Join uses `=`. Non-Equi Join uses `<`, `>`, `BETWEEN`. Used for range lookups (SCD Type 2, tax brackets)."
+
+  - level: "Intermediate"
+    question: "Why is `BETWEEN start_date AND end_date` dangerous when joining facts to SCD Type 2 dimension tables, and how do you fix it?"
+    whyInterviewersAsk: "Evaluates candidate deep understanding of date boundary inclusive overlaps, row duplication bugs, and half-open interval design."
+    answer: |
+      Using `BETWEEN` for SCD Type 2 range joins is dangerous because `BETWEEN` is **inclusive on both boundaries** (`start <= date AND date <= end`).
+
+      Suppose a customer moved addresses on January 1, 2026:
+      - **Version 1 (Old Address)**: `effective_start = '2025-01-01'`, `effective_end = '2026-01-01'`
+      - **Version 2 (New Address)**: `effective_start = '2026-01-01'`, `effective_end = '9999-12-31'`
+
+      If a purchase occurs exactly at midnight on `'2026-01-01'` and you query:
+      `ON f.date BETWEEN d.effective_start AND d.effective_end`
+
+      The condition evaluates to `TRUE` for **BOTH Version 1 and Version 2**!
+      Because `'2026-01-01'` is $\le$ `'2026-01-01'` (Version 1 end date) AND $\ge$ `'2026-01-01'` (Version 2 start date).
+
+      **The Bug**: The query engine matches 2 dimension rows, **duplicating the transaction fact record** and double-counting revenue!
+
+      **The Fix (Half-Open Interval)**:
+      Always use **Half-Open Intervals (`[Start, End)`)**:
+      ```sql
+      ON f.customer_id = d.customer_id
+      AND f.transaction_date >= d.effective_start_date
+      AND f.transaction_date <  d.effective_end_date;
+      ```
+      Now, `'2026-01-01' < '2026-01-01'` evaluates to `FALSE` for Version 1, and `>= '2026-01-01'` evaluates to `TRUE` for Version 2. The fact record matches **exactly 1 dimension version** with zero duplication.
+    candidateMistakes: "Using `BETWEEN` and assuming timestamp microsecond subtraction (`23:59:59.999`) solves boundary overlap issues reliably."
+    followUpQuestions:
+      - "How do you handle NULL end dates for currently active SCD Type 2 rows?"
+      - "What is an Index Range Scan?"
+    tips: "Detail: 1) `BETWEEN` is inclusive on both ends (`<= AND <=`). 2) If Version 1 end_date equals Version 2 start_date, `BETWEEN` matches BOTH rows, duplicating facts! 3) Fix: Use half-open interval (`>= start AND < end`)."
+
+  - level: "Senior"
+    question: "Scenario: A distributed Spark SQL pipeline executes a Range Join matching 500 million clickstream timestamps against a 50 million row session window table (`ON click_time BETWEEN session_start AND session_end`). The query fails due to $O(N \times M)$ executor memory thrashing. How do you optimize this distributed range join?"
+    whyInterviewersAsk: "Tests senior data architect capability in optimizing distributed range joins, Spark Band Join hints, partition binning, and range type indexing."
+    answer: |
+      In distributed processing engines like Spark SQL or Trino, standard Hash Joins cannot evaluate pure range predicates (`BETWEEN`). Without an equality key, Spark defaults to a **Broadcast Nested Loop Join (BNLJ)**, evaluating $500M \times 50M$ combinations ($2.5 \times 10^{16}$ operations), causing executor OOM memory crashes.
+
+      Here is how I optimize distributed Range Joins:
+
+      **1. Add an Equi-Join Key (Bucket / Partition Binning)**:
+         - Add a coarse grain partition key (e.g. `user_id` or `date_bucket`) to the join condition:
+           ```sql
+           ON f.user_id = s.user_id                                 -- Equi-Join Key (Hash Bucketing!)
+          AND f.click_time >= s.session_start
+          AND f.click_time <= s.session_end
+           ```
+         - Adding `f.user_id = s.user_id` allows Spark to perform a **Shuffle Hash Join**. It partitions data by `user_id` first, evaluating the range condition *only* within matching user buckets, reducing search space by 99.9%.
+
+      **2. Leverage Spark SQL Range / Band Join Hint**:
+         - In Spark 3.x+, if a range join is bounded by a fixed maximum duration (e.g. sessions never exceed 1 hour), enable **Range Join Optimization**:
+           ```sql
+           SELECT /*+ RANGE_JOIN(s, 3600) */ *
+           FROM clicks c JOIN sessions s ON c.user_id = s.user_id AND c.click_time BETWEEN s.session_start AND s.session_end;
+           ```
+         - Spark uses sort-merge binning over sorted timestamp bands, eliminating Cartesian memory thrashing.
+
+      **3. Native PostgreSQL Range Types (For Single-Node Postgres)**:
+         If executing in PostgreSQL, use native `tsrange` data types backed by **GiST (Generalized Search Tree) Indexes**, which evaluate overlapping interval queries using $O(\log N)$ tree lookups.
+
+      Adding an equality key (`user_id`) and applying Range Join hints converts an $O(N \times M)$ Cartesian crash into a fast, linear distributed pipeline execution.
+    candidateMistakes: "Suggesting simply adding more RAM to Spark executor nodes without addressing the underlying $O(N \times M)$ Broadcast Nested Loop join."
+    followUpQuestions:
+      - "How does Spark SQL's Band Join optimization sort and partition data in memory?"
+      - "What is a GiST index in PostgreSQL and how does it index range types?"
+    tips: "Structure around: 1) Range join without equality key forces slow $O(N \times M)$ Broadcast Nested Loop Join -> 2) Add Equi-Join key (`user_id`) to enable Shuffle Hash Join -> 3) Apply Spark `RANGE_JOIN` hint for timestamp band optimization."
+---

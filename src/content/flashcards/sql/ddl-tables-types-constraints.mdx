@@ -1,0 +1,146 @@
+---
+title: "Data Definition Language (DDL): Tables, Data Types & Constraints"
+category: "sql"
+subcategory: "Schema Design & DDL"
+difficulty: "beginner"
+tags: ["sql", "ddl", "schema-design", "data-types", "constraints", "primary-key", "foreign-key"]
+definition: "Data Definition Language (DDL) consists of the core SQL commands (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`) used to establish, modify, and manage database schema structures. At the heart of DDL is physical schema design: selecting precise data types (`BIGINT` vs `INT`, `NUMERIC` vs `FLOAT`, `TIMESTAMPTZ` vs `VARCHAR`) and enforcing declarative integrity constraints (`PRIMARY KEY`, `FOREIGN KEY`, `NOT NULL`, `UNIQUE`, `CHECK`). Every technical flaw in DDL design compounds over time. Choosing a 32-bit `INT` for an auto-incrementing transaction ID risks crashing production when table rows exceed 2.14 billion. Storing currency as floating-point numbers (`FLOAT`) introduces IEEE 754 rounding errors that corrupt financial ledgers. Omitting foreign key constraints permits orphaned records that degrade analytical trust. Data engineers use DDL to architect resilient transactional schemas and data warehouse staging layers. Mechanically, DDL commands alter system catalog metadata and allocate physical storage page structures. The primary advantage of rigorous DDL is enforcing data quality at the engine level; the primary limitation is schema migration lock overhead on high-traffic production tables."
+whyItMatters: "Rigorous DDL schema design prevents integer overflow outages, floating-point rounding errors, and database corruption."
+whyItMattersBullets:
+  - "Business Value: Protects financial ledger accuracy and prevents multi-million dollar system outages caused by schema flaws."
+  - "Performance Impact: Compact data types (`BIGINT` vs `TEXT`) maximize CPU cache density and reduce disk I/O scan costs."
+  - "Scalability: Ensures database tables scale smoothly from millions to billions of records without structural redesigns."
+  - "Maintainability: Enforces business logic and referential integrity directly at the database engine level."
+  - "Enterprise Use Cases: OLTP relational schema design, transactional banking ledgers, staging data warehouse structures."
+syntax:
+  language: "sql"
+  filename: "ddl_schema_design.sql"
+  code: |
+    -- Production-Grade Relational Schema Design (PostgreSQL / ANSI SQL)
+    CREATE TABLE enterprise_bank.accounts (
+        account_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, -- 64-bit integer prevents ID overflow
+        customer_id BIGINT NOT NULL,                                -- Foreign Key reference
+        account_type VARCHAR(20) NOT NULL,
+        balance NUMERIC(15, 2) NOT NULL DEFAULT 0.00,               -- Exact decimal precision (prevents FLOAT errors)
+        status VARCHAR(12) NOT NULL DEFAULT 'ACTIVE',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- UTC-normalized timestamp
+        
+        -- Declarative Integrity Constraints
+        CONSTRAINT fk_account_customer FOREIGN KEY (customer_id) 
+            REFERENCES enterprise_crm.customers(customer_id) ON DELETE RESTRICT,
+        CONSTRAINT chk_balance_limit CHECK (balance >= -500.00),     -- Enforces overdraft boundary
+        CONSTRAINT chk_account_status CHECK (status IN ('ACTIVE', 'FROZEN', 'CLOSED'))
+    );
+  explanation: "Exhibits production DDL using BIGINT keys, exact NUMERIC currency, and declarative constraints."
+realWorldExample: |
+  Industry: FinTech & Payment Processing.
+  Business Problem: A payment platform stored transaction amounts using `FLOAT`. Over 50 million transactions, floating-point IEEE 754 binary rounding errors (`0.1 + 0.2 = 0.30000000000000004`) caused a $14,000 discrepancy between operational databases and bank general ledgers during auditing.
+  Technical Solution: Data engineers executed an `ALTER TABLE` migration replacing `FLOAT` with exact `NUMERIC(18, 4)`. Decimal arithmetic eliminated binary rounding artifacts, restoring 100% mathematical reconciliation across financial ledgers.
+diagram:
+  type: "mermaid"
+  caption: "DDL Integrity Enforcement: How constraints filter invalid data prior to storage allocation."
+  mermaid: |
+    graph TD
+        subgraph Incoming_Write["Incoming DML Write"]
+            W["INSERT INTO accounts (balance: -600.00, status: 'UNKNOWN')"]
+        end
+
+        subgraph DDL_Engine["Engine Constraint Validation"]
+            C1["CHECK (balance >= -500.00) -> FAIL!"]
+            C2["CHECK (status IN (...)) -> FAIL!"]
+        end
+
+        subgraph Result["Execution Result"]
+            ERR["Database Rejects Write & Rolls Back Transaction"]
+        end
+
+        W --> C1 & C2 --> ERR
+
+        style Incoming_Write fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style DDL_Engine fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Result fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Always use `BIGINT` (64-bit integer) instead of `INT` (32-bit) for auto-incrementing primary keys to prevent ID exhaustion."
+  - "✔ Always use `NUMERIC` or `DECIMAL` for currency or monetary values; never use floating-point types (`FLOAT`, `DOUBLE`)."
+  - "✔ Store all timestamps as `TIMESTAMPTZ` (Timestamp with Time Zone) normalized to UTC baseline."
+  - "✔ Define explicit `FOREIGN KEY` constraints with deletion rules (`ON DELETE RESTRICT` / `CASCADE`) in OLTP databases."
+  - "✔ Use `CHECK` constraints to enforce valid value domains (`status IN (...)`) at the database engine level."
+commonMistakes:
+  - mistake: "Using FLOAT or DOUBLE for financial or monetary calculations."
+    whyIncorrect: "Floating-point numbers use binary IEEE 754 representations, introducing fractional rounding errors that corrupt accounting totals."
+  - mistake: "Using 32-bit INT for primary keys on high-volume tables."
+    whyIncorrect: "32-bit integers max out at 2.14 billion rows (`2,147,483,647`), causing database write crashes when exhausted."
+  - mistake: "Storing dates or timestamps as plain VARCHAR text strings."
+    whyIncorrect: "Disables date arithmetic, breaks index range scans, and permits invalid date strings like `'2026-02-31'`."
+  - mistake: "Omitting NOT NULL constraints on mandatory business attributes."
+    whyIncorrect: "Allows unknown `NULL` values to pollute queries, breaking calculations and inner joins."
+performanceTips:
+  - "Sizing data types compactly (`INT` vs `BIGINT` where appropriate) increases CPU cache line density and reduces I/O disk reads."
+  - "In PostgreSQL, `VARCHAR(N)` and `TEXT` share identical physical storage implementations; arbitrary length limits add overhead without performance gain."
+  - "`TRUNCATE TABLE` re-allocates storage pages instantaneously via DDL metadata operations, whereas `DELETE` logs individual row purges."
+  - "Foreign key columns should always be backed by a B-Tree index to accelerate join lookups and cascade checks."
+interviewQuestions:
+  - level: "Beginner"
+    question: "Why should you never use FLOAT or DOUBLE data types to store monetary values in a database?"
+    whyInterviewersAsk: "Tests fundamental knowledge of computer arithmetic, physical data types, IEEE 754 floating-point limitations, and financial schema design."
+    answer: |
+      You should never use `FLOAT` or `DOUBLE` for money because they are **approximate, binary floating-point numbers** based on the IEEE 754 standard.
+
+      Computers represent `FLOAT` values using powers of 2. Because base-10 fractions (like 10 cents or `$0.10`) cannot be represented exactly in binary fractional math, the engine stores an approximation—like `0.10000000149011612`.
+
+      When you aggregate millions of transaction rows using `FLOAT`, these tiny fractional errors accumulate. Suddenly, your query result for total revenue is off by several hundred dollars compared to your bank statement.
+
+      Instead, you should always use **`NUMERIC` or `DECIMAL`** (e.g. `NUMERIC(15, 2)`). `NUMERIC` is an exact numeric data type. It stores numbers as base-10 decimal structures in memory, guaranteeing that `$0.10 + $0.20` equals exactly `$0.30` every single time.
+    candidateMistakes: "Claiming FLOAT is bad simply because it takes more storage space rather than explaining binary IEEE 754 rounding errors."
+    followUpQuestions:
+      - "What does NUMERIC(15, 2) mean in terms of precision and scale?"
+      - "What is the performance trade-off between FLOAT and NUMERIC?"
+    tips: "Explain: FLOAT uses binary IEEE 754 approximations (0.1 + 0.2 != 0.3). NUMERIC/DECIMAL uses exact base-10 representations."
+
+  - level: "Intermediate"
+    question: "What is the technical impact of using 32-bit INT versus 64-bit BIGINT for primary keys, and what happens when an INT key reaches its maximum value?"
+    whyInterviewersAsk: "Evaluates candidate real-world operational experience, capacity planning awareness, and database downtime prevention."
+    answer: |
+      The difference comes down to storage range and system longevity.
+
+      A standard **32-bit `INT`** can store positive numbers up to $2^{31} - 1$, which is **2,147,483,647 (2.14 billion)**.
+      A **64-bit `BIGINT`** can store numbers up to $2^{63} - 1$, which is over **9 quintillion**.
+
+      When an auto-incrementing `INT` primary key hits 2,147,483,647, the database engine **cannot allocate any more unique keys**. The next `INSERT` statement fails with an integer overflow error. In a high-traffic production system (like Shopify, GitHub, or Knight Capital), this causes a complete write outage—all new user signups, orders, or logs are rejected instantly.
+
+      Fixing an `INT` to `BIGINT` column conversion on a live 2-billion-row production table is extremely painful. In engines like PostgreSQL, running `ALTER TABLE ALTER COLUMN TYPE BIGINT` rewrites the entire table on disk while holding an exclusive lock, causing hours of downtime unless migrated using zero-downtime shadow table techniques.
+
+      That is why senior engineers mandate `BIGINT` for primary keys on all high-volume tables from day one.
+    candidateMistakes: "Underestimating 2.14 billion rows as an unattainable limit for modern web applications."
+    followUpQuestions:
+      - "How do you perform a zero-downtime migration from INT to BIGINT on a live production table?"
+      - "What is the storage size difference between INT (4 bytes) and BIGINT (8 bytes)?"
+    tips: "Mention the exact limit: 2.14 billion (2,147,483,647). Explain that hitting the limit causes instant write outages and live table migration lockups."
+
+  - level: "Senior"
+    question: "Scenario: A high-concurrency production database needs to alter a 500-million row table to add a new NOT NULL column with a default value. How do you execute this DDL change without causing application downtime or blocking concurrent OLTP transactions?"
+    whyInterviewersAsk: "Tests senior-level database administration expertise, DDL lock acquisition mechanics, schema migrations, and zero-downtime engineering."
+    answer: |
+      Executing DDL on a 500-million row live table requires understanding how the database engine handles table locks and physical storage page rewrites.
+
+      If you run a naive `ALTER TABLE ADD COLUMN col INT NOT NULL DEFAULT 0;` on an older database engine, the database acquires an `AccessExclusiveLock`, blocking ALL read and write queries while it rewrites 500 million rows on disk. This causes a massive application outage.
+
+      Here is how I execute zero-downtime DDL migrations:
+
+      1. **Leverage Modern Engine Fast DDL (PostgreSQL 11+ / MySQL 8.0+)**:
+         In modern PostgreSQL (11+), adding a column with a constant default value does *not* rewrite the table. It updates the system catalog metadata instantaneously ($O(1)$ constant time) and applies the default value lazily when rows are accessed.
+
+      2. **Multi-Step Zero-Downtime Migration Pattern (For Legacy or Complex Alters)**:
+         If fast DDL is unavailable or if logic is complex:
+         - **Step 1**: Add the column as `NULLABLE` without a default value (instant metadata change).
+         - **Step 2**: Deploy code that writes to *both* old and new columns.
+         - **Step 3**: Backfill existing rows in small, throttled background batches (e.g. 5,000 rows per transaction) to avoid lock escalation and replication lag.
+         - **Step 4**: Apply the `NOT NULL` constraint using `VALIDATE CONSTRAINT` (which skips locking existing validated rows in PostgreSQL).
+
+      By breaking heavy DDL changes into metadata updates and chunked background backfills, we maintain 100% operational uptime.
+    candidateMistakes: "Suggesting running a single ALTER TABLE statement during maintenance windows without explaining lock mechanisms or modern fast DDL optimizations."
+    followUpQuestions:
+      - "How does PostgreSQL 11+ avoid table rewrites for DEFAULT values?"
+      - "What is lock escalation and how do chunked updates prevent it?"
+    tips: "Structure around: 1) Explain the danger: AccessExclusiveLock blocks all traffic -> 2) Modern Fast DDL metadata updates (Postgres 11+) -> 3) 4-step migration pattern (Add Nullable -> Code Deploy -> Chunked Backfill -> Validate Constraint)."
+---

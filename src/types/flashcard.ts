@@ -28,31 +28,45 @@ export interface Flashcard {
   /** Estimated reading time (e.g. "2 min read") */
   readingTime: string;
 
-  /** Clear 1–3 sentence core definition (supports Markdown) */
+  /** 1. Core Definition (120–180 words comprehensive explanation) */
   definition: string;
 
-  /** Real-world relevance and system impact (supports Markdown) */
+  /** 2. Why It Matters (raw text or structured bullet points) */
   whyItMatters: string;
+  whyItMattersBullets?: string[];
 
-  /** Architecture diagram reference, SVG, or Mermaid diagram (supports Markdown) */
-  diagram?: Diagram;
+  /** 3. Syntax / Command example */
+  syntax?: CodeSnippet;
 
-  /** Concrete enterprise scenario or production code example (supports Markdown) */
+  /** 4. Concrete enterprise scenario or production example */
   realWorldExample?: string;
 
-  /** Interview question & model answer (supports Markdown) */
-  interviewQuestion: InterviewQuestion;
+  /** 5. Architecture diagram reference, SVG, or Mermaid blueprint */
+  diagram?: Diagram;
 
-  /** 3–5 key takeaways (supports Markdown) */
+  /** 6. Best Practices (4–6 recommendations) */
+  bestPractices?: string[];
+
+  /** 7. Common Mistakes (4–6 common mistakes & explanations) */
+  commonMistakes?: CommonMistake[];
+
+  /** 8. Performance Considerations (Optimization & tuning tips) */
+  performanceTips?: string[];
+
+  /** 9. Interview Preparation (3-tiered Q&A: Beginner, Intermediate, Senior) */
+  interviewQuestions?: InterviewQuestionTiered[];
+  interviewQuestion?: InterviewQuestion;
+
+  /** 10. Key Takeaways (6–8 concise points) */
   keyTakeaways: string[];
 
-  /** Related concepts / flashcard links */
+  /** 11. Related concepts / flashcard links (5–8 concepts) */
   relatedConcepts: RelatedConcept[];
 
-  /** External references & documentation links */
+  /** 12. External references & official documentation links */
   references?: FlashcardReference[];
 
-  /** Extensible custom metadata (e.g., bookmarks, spaced repetition, AI tutor hints) */
+  /** Extensible custom metadata */
   metadata?: Record<string, unknown>;
 
   /** Full raw or compiled Markdown/MDX content */
@@ -78,10 +92,31 @@ export interface FlashcardMeta {
 /** Knowledge level required */
 export type Difficulty = 'beginner' | 'intermediate' | 'advanced';
 
-/** Interview Q&A model */
+/** Single Interview Q&A model */
 export interface InterviewQuestion {
   question: string;
   answer: string;
+  tips?: string;
+  whyInterviewersAsk?: string;
+  candidateMistakes?: string;
+  followUpQuestions?: string[];
+}
+
+/** 3-Tiered Interview Question model (Beginner, Intermediate, Senior) */
+export interface InterviewQuestionTiered {
+  level: 'Beginner' | 'Intermediate' | 'Senior';
+  question: string;
+  answer: string;
+  tips?: string;
+  whyInterviewersAsk?: string;
+  candidateMistakes?: string;
+  followUpQuestions?: string[];
+}
+
+/** Common Mistake model */
+export interface CommonMistake {
+  mistake: string;
+  whyIncorrect: string;
 }
 
 /** Architecture diagram model */
@@ -89,7 +124,9 @@ export interface Diagram {
   url?: string;
   alt?: string;
   caption?: string;
-  type?: 'image' | 'svg' | 'mermaid';
+  type?: 'image' | 'svg' | 'mermaid' | 'ascii';
+  code?: string;
+  mermaid?: string;
 }
 
 /** Related concept model */
@@ -114,4 +151,6 @@ export interface CodeSnippet {
   language: string;
   code: string;
   filename?: string;
+  explanation?: string;
 }
+

@@ -1,0 +1,184 @@
+---
+title: "Fact Tables vs. Dimension Tables: Grain, Additivity, & Modeling"
+category: "sql"
+subcategory: "Data Warehousing & Data Modeling"
+difficulty: "intermediate"
+tags: ["sql", "fact-tables", "dimension-tables", "grain", "additivity", "additive-metrics", "kimball"]
+definition: "Fact Tables and Dimension Tables represent the two fundamental building blocks of Ralph Kimball's Dimensional Modeling framework. **Fact Tables** capture numerical business event measurements (`sales_amount`, `units_sold`, `duration_seconds`) resulting from a specific business process. Every Fact table is defined by an explicit **Grain**—the atomic level of detail represented by a single row (e.g., 'One row per retail transaction line item'). Facts contain numeric metrics classified by **Additivity**: **Fully Additive** (can be summed across all dimensions like `revenue`), **Semi-Additive** (can be summed across some dimensions but not time, like `account_balance`), and **Non-Additive** (cannot be summed across any dimension, like `unit_price` or `discount_ratio`). **Dimension Tables** store textual context and attributes (`customer_name`, `product_category`, `store_region`) surrounding business events, providing the `WHERE`, `GROUP BY`, and `ORDER BY` slicing capabilities. Data engineers model Fact tables with lean numeric columns and foreign surrogate keys that join to Dimension primary keys."
+whyItMatters: "Defining explicit table grain and understanding metric additivity prevents summary corruption in BI reporting."
+whyItMattersBullets:
+  - "Business Value: Guarantees accurate financial aggregations and prevents illegal summing of semi-additive balance metrics."
+  - "Performance Impact: Keeps Fact tables lean and numeric, maximizing columnar data warehouse scan speeds."
+  - "Scalability: Enables petabyte-scale event logging while maintaining clear analytical dimensional context."
+  - "Maintainability: Enforces consistent metric definitions across enterprise dbt Gold marts."
+  - "Enterprise Use Cases: Sales transaction marts, daily account balance snapshots, clickstream event logging."
+syntax:
+  language: "sql"
+  filename: "fact_vs_dimension_demo.sql"
+  code: |
+    -- 1. DIMENSION TABLE: Rich Descriptive Context (Textual attributes, low row volume)
+    CREATE TABLE enterprise_dw.dim_customer (
+        customer_key BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, -- Integer Surrogate Key
+        customer_id VARCHAR(50) NOT NULL,                            -- Natural Business Key
+        customer_name VARCHAR(100) NOT NULL,
+        customer_segment VARCHAR(30) NOT NULL,
+        city VARCHAR(50) NOT NULL,
+        country VARCHAR(50) NOT NULL
+    );
+
+    -- 2. FACT TABLE: Lean Numeric Event Measurements (High row volume, foreign surrogate keys)
+    -- GRAIN: One row per retail order line item
+    CREATE TABLE enterprise_dw.fact_sales (
+        sales_date_key INT NOT NULL,                                 -- Foreign Key -> dim_date
+        customer_key BIGINT NOT NULL,                                -- Foreign Key -> dim_customer
+        product_key BIGINT NOT NULL,                                 -- Foreign Key -> dim_product
+        store_key BIGINT NOT NULL,                                   -- Foreign Key -> dim_store
+        order_id VARCHAR(50) NOT NULL,
+        
+        -- Fully Additive Numerical Measurements
+        quantity_sold INT NOT NULL,
+        gross_sales_amount NUMERIC(15, 2) NOT NULL,
+        discount_amount NUMERIC(15, 2) NOT NULL,
+        net_sales_amount NUMERIC(15, 2) NOT NULL
+    );
+  explanation: "Exhibits rich descriptive Dimension Table schema vs lean numeric Fact Table schema with explicit grain."
+realWorldExample: |
+  Industry: Retail Banking & Financial Reporting.
+  Business Problem: A bank created a nightly balance report summing `account_balance` across historical dates (`SELECT SUM(account_balance) FROM daily_account_snapshots`). Because `account_balance` is a **Semi-Additive Metric** (you cannot sum account balances across time!), the report falsely claimed the bank held $45 billion in deposits instead of $1.5 billion, triggering a regulatory audit failure.
+  Technical Solution: Data engineers updated the semantic metric definitions in dbt. They restricted `account_balance` aggregations over time to **`LAST_VALUE()` or `AVG()`**, while permitting `SUM()` strictly across account types within a single date snapshot, restoring 100% financial audit compliance.
+diagram:
+  type: "mermaid"
+  caption: "Fact Table (Numeric Metrics & Grain) vs Dimension Table (Descriptive Context & Attributes)."
+  mermaid: |
+    graph TD
+        subgraph Dimension_Table["Dimension Table (Context & Attributes)"]
+            D_KEY["customer_key (PK)"]
+            D_ATTR1["customer_name: 'Acme Corp'"]
+            D_ATTR2["segment: 'Enterprise'"]
+            D_ATTR3["city: 'New York'"]
+        end
+
+        subgraph Fact_Table["Fact Table (Lean Numeric Event Metrics)"]
+            F_GRAIN["Grain: 1 row per order line item"]
+            F_FK["customer_key (FK)"]
+            F_M1["quantity: 50 (Additive)"]
+            F_M2["sales_amount: $5,000.00 (Additive)"]
+            F_M3["margin_ratio: 0.25 (Non-Additive)"]
+        end
+
+        Fact_Table -- "Joins on customer_key" --> Dimension_Table
+
+        style Dimension_Table fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Fact_Table fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Explicitly declare and document the **Grain** of every Fact Table before writing DDL schemas."
+  - "✔ Keep Fact Tables lean: store numeric metrics and integer surrogate keys; push text attributes into Dimension Tables."
+  - "✔ Classify all Fact Table metrics by **Additivity** (Fully Additive, Semi-Additive, Non-Additive)."
+  - "✔ Never sum Non-Additive metrics (`unit_price`, `ratio`, `percentage`); store raw numerators and denominators instead."
+  - "✔ Use single-column integer Surrogate Keys (`customer_key`) to join Fact tables to Dimension tables."
+commonMistakes:
+  - mistake: "Mixing different grains inside a single Fact Table (e.g. storing daily summary rows and transaction detail rows together)."
+    whyIncorrect: "Causes catastrophic metric double-counting during analytical aggregation queries."
+  - mistake: "Summing Semi-Additive metrics across time (e.g. `SUM(account_balance)` across 30 days)."
+    whyIncorrect: "Generates absurdly inflated financial numbers; semi-additive metrics must be averaged or selected at point-in-time bounds."
+  - mistake: "Summing Non-Additive ratios or percentages (e.g. `SUM(discount_percentage)`)."
+    whyIncorrect: "Mathematically invalid; percentages must be calculated by dividing total discount dollars by total gross revenue."
+  - mistake: "Storing descriptive text columns (e.g. customer address or product descriptions) inside Fact Tables."
+    whyIncorrect: "Inflates Fact Table storage size by 10x, destroying columnar compression and memory scan speeds."
+performanceTips:
+  - "Storing only integer keys and numeric metrics in Fact Tables maximizes Columnar Dictionary Encoding and compression."
+  - "Fully Additive metrics allow distributed query engines (Spark SQL / Snowflake) to execute parallel partial aggregations across worker nodes."
+  - "Fact tables partitioned by Date Key enable sub-second Partition Pruning during time-series scans."
+  - "Use `SUM(numerator) / NULLIF(SUM(denominator), 0)` to calculate non-additive ratios dynamically."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the difference between a Fact Table and a Dimension Table in Kimball Dimensional Modeling?"
+    whyInterviewersAsk: "Tests fundamental comprehension of data warehousing schema architecture, metric classification, and descriptive context."
+    answer: |
+      The difference comes down to **Measurements vs Context**:
+
+      - **Fact Table**:
+        Captures numerical business event measurements resulting from a specific business process (e.g. orders, payments, clicks).
+        - *Content*: Contains **numeric metrics** (`sales_amount`, `quantity`) and foreign surrogate keys (`customer_key`, `product_key`).
+        - *Structure*: Narrow, deep, and extremely high row volume (millions/billions of rows).
+        - *Function*: Answers *'How much?'* or *'How many?'*.
+
+      - **Dimension Table**:
+        Stores the rich descriptive context surrounding business events.
+        - *Content*: Contains **textual attributes** (`customer_name`, `product_category`, `store_address`).
+        - *Structure*: Wide, shallow, and lower row volume compared to Fact tables.
+        - *Function*: Answers *'Who, What, Where, When, and Why?'*, providing the attributes used in `WHERE`, `GROUP BY`, and `ORDER BY` clauses.
+    candidateMistakes: "Claiming Fact tables contain text descriptions while Dimension tables store numeric revenue totals."
+    followUpQuestions:
+      - "What is table Grain?"
+      - "What is a Surrogate Key?"
+    tips: "Explain: Fact = Numerical event measurements (revenue, quantity) + FKs. Dimension = Descriptive textual context (customer name, category) for slicing."
+
+  - level: "Intermediate"
+    question: "Explain the concept of Table Grain, and why is mixing grains in a Fact Table dangerous?"
+    whyInterviewersAsk: "Evaluates candidate technical skills in dimensional modeling design, grain enforcement, and preventing double-counting bugs."
+    answer: |
+      **Table Grain** is the fundamental definition of what a **single row** in a Fact Table represents. It is the atomic level of detail for the business process.
+
+      *Examples of Grain*:
+      - 'One row per retail checkout line item.'
+      - 'One row per daily store sales summary.'
+      - 'One row per monthly customer bank balance snapshot.'
+
+      **Why Mixing Grains is Dangerous (The Double-Counting Trap)**:
+      Mixing different levels of detail inside a single Fact Table (e.g. storing individual line-item transactions AND daily summary rollups in the same table) is a catastrophic modeling flaw.
+
+      If a table contains:
+      - Row 1: Line Item 1 ($50)
+      - Row 2: Line Item 2 ($50)
+      - Row 3: Daily Store Total Summary ($100)
+
+      When an analyst runs `SELECT SUM(sales_amount) FROM fact_sales`:
+      The query adds $50 + $50 + $100 = \mathbf{\$200}$, **double-counting the actual $100 revenue**!
+
+      *Rule of thumb*: Every Fact Table must have ONE strict, uniform grain. If you need both transaction details and daily summaries, create two separate Fact Tables (`fact_sales_line_items` and `fact_daily_sales_summary`).
+    candidateMistakes: "Failing to state that mixing grains leads to metric double-counting."
+    followUpQuestions:
+      - "What is the difference between a Transaction Fact Table and a Snapshot Fact Table?"
+      - "How do you document grain in dbt schema models?"
+    tips: "Detail: 1) Grain = What 1 row in a Fact Table represents. 2) Mixing grains (e.g. line items + daily totals in 1 table) causes catastrophic double-counting on SUM()."
+
+  - level: "Senior"
+    question: "Scenario: A financial reporting mart contains Fully Additive (`revenue`), Semi-Additive (`account_balance`), and Non-Additive (`profit_margin_ratio`) metrics. An analyst attempts to build a unified BI metric view. How do you model and govern metric additivity rules in the semantic layer?"
+    whyInterviewersAsk: "Tests senior data architect leadership in classifying metric additivity, governing BI semantic layers, and preventing illegal aggregation logic."
+    answer: |
+      Allowing BI tools to perform arbitrary `SUM()` aggregations across all metric types causes severe financial reporting failures.
+
+      Here is how I classify, model, and govern metric additivity rules in the semantic layer (dbt Semantic Layer / Looker LookML / Cube.js):
+
+      **1. Fully Additive Metrics (`sales_revenue`, `units_sold`)**:
+         - *Definition*: Can be legitimately summed across ALL dimensions (Time, Customer, Region, Product).
+         - *Semantic Governance*: Define as standard `type: sum` aggregations in the semantic layer (`SUM(sales_amount)`).
+
+      **2. Semi-Additive Metrics (`account_balance`, `inventory_headcount`)**:
+         - *Definition*: Can be summed across structural dimensions (Customer, Region), but **CANNOT be summed across Time** (summing 30 daily balances yields an invalid 30x total!).
+         - *Semantic Governance*: Configure time-axis aggregation rules using `LAST_VALUE()` or `AVG()` over time:
+           ```sql
+           -- Semantic Metric Definition for Account Balance
+           SELECT customer_id, 
+                  SUM(balance) AS total_customer_balance       -- Valid SUM across customers for TODAY
+           FROM daily_balance_snapshot
+           WHERE snapshot_date = CURRENT_DATE;
+           ```
+           In Looker/dbt, define as `type: average` or enforce point-in-time date filtering (`snapshot_date = MAX(date)`).
+
+      **3. Non-Additive Metrics (`profit_margin_ratio`, `unit_price`, `discount_pct`)**:
+         - *Definition*: CANNOT be summed across ANY dimension. Summing 50% discount and 20% discount yields an illegal 70%.
+         - *Semantic Governance*: Store raw underlying numerators (`gross_profit`) and denominators (`gross_revenue`) in the Fact table. Calculate ratios dynamically in the semantic layer *after* summing the numerators and denominators:
+           ```sql
+           -- Non-Additive Ratio Calculation Formula
+           SUM(gross_profit_dollars) / NULLIF(SUM(gross_revenue_dollars), 0) AS profit_margin_ratio
+           ```
+
+      Governing metric additivity rules in the semantic layer prevents analysts from writing illegal `SUM()` queries, guaranteeing 100% financial accuracy across executive dashboards.
+    candidateMistakes: "Storing pre-calculated ratios in the Fact Table and allowing `SUM(margin_ratio)` in BI tools."
+    followUpQuestions:
+      - "What is a Factless Fact Table?"
+      - "How does Looker LookML enforce `type: sum_distinct` vs `type: number` for non-additive metrics?"
+    tips: "Structure around: 1) Fully Additive = SUM across all dimensions. 2) Semi-Additive (balances) = SUM across entities, but LAST_VALUE/AVG across Time. 3) Non-Additive (ratios) = Store numerators & denominators; calculate `SUM(num) / NULLIF(SUM(denom), 0)` dynamically."
+---

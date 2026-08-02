@@ -1,0 +1,172 @@
+---
+title: "Set Operations: UNION, UNION ALL, INTERSECT, and EXCEPT"
+category: "sql"
+subcategory: "Relational Joins & Set Algebra"
+difficulty: "beginner"
+tags: ["sql", "set-operations", "union", "union-all", "intersect", "except", "minus", "set-algebra"]
+definition: "Set Operations (`UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT` / `MINUS`) combine the result sets of two or more independent `SELECT` queries vertically into a single unified output table based on mathematical set algebra. Unlike relational joins (which combine tables horizontally by matching column keys), Set Operations require **Set Compatibility**: both queries must project the exact same number of columns with matching data types in identical order. **`UNION ALL`** concatenates all rows from both result sets directly without checking for duplicates. **`UNION`** (implicit `DISTINCT`) concatenates rows and then executes a heavy deduplication pass, removing duplicate rows. **`INTERSECT`** returns only rows present in *both* result sets. **`EXCEPT`** (or `MINUS` in Oracle) returns rows present in the first result set that do *not* exist in the second. The critical performance trap is defaulting to `UNION` when `UNION ALL` is sufficient. `UNION` forces the database engine to perform a full in-memory or disk-spilling deduplication sort across all combined records. Data engineers use `UNION ALL` to merge log streams and `EXCEPT` for schema migration data reconciliation."
+whyItMatters: "Defaulting to UNION ALL over UNION avoids expensive sorting passes and accelerates vertical data concatenation."
+whyItMattersBullets:
+  - "Business Value: Accelerates log aggregation and multi-region reporting while ensuring data reconciliation completeness."
+  - "Performance Impact: Replacing `UNION` with `UNION ALL` eliminates heavy CPU sorting and disk-spilling deduplication passes."
+  - "Scalability: Concatenates multi-billion row distributed datasets efficiently across data lakehouses."
+  - "Maintainability: Enforces clean schema compatibility rules across combined analytical queries."
+  - "Enterprise Use Cases: Concatenating web and mobile telemetry streams, finding common users (`INTERSECT`), data diff auditing (`EXCEPT`)."
+syntax:
+  language: "sql"
+  filename: "set_operations_demo.sql"
+  code: |
+    -- 1. EFFICIENT UNION ALL: Concatenates Web & Mobile Logs (0 Deduplication Sorting Overhead!)
+    SELECT user_id, event_name, event_timestamp, 'WEB' AS channel
+    FROM enterprise_analytics.web_clickstream
+    WHERE event_timestamp >= '2026-01-01'
+
+    UNION ALL                                                       -- Fast! No sorting or deduplication!
+
+    SELECT user_id, event_name, event_timestamp, 'MOBILE' AS channel
+    FROM enterprise_analytics.mobile_clickstream
+    WHERE event_timestamp >= '2026-01-01';
+
+    -- 2. INTERSECT: Finds Users Active on BOTH Web and Mobile
+    SELECT user_id FROM enterprise_analytics.web_clickstream
+    INTERSECT
+    SELECT user_id FROM enterprise_analytics.mobile_clickstream;
+
+    -- 3. EXCEPT (MINUS): Finds Web Users who NEVER used the Mobile App (Data Diff Auditing)
+    SELECT user_id FROM enterprise_analytics.web_clickstream
+    EXCEPT
+    SELECT user_id FROM enterprise_analytics.mobile_clickstream;
+  explanation: "Exhibits UNION ALL vertical log concatenation, INTERSECT set matching, and EXCEPT data diff auditing."
+realWorldExample: |
+  Industry: Multi-National Retail & Logistics.
+  Business Problem: A global retailer ran a nightly ETL pipeline concatenating regional sales records from 4 regional databases (US, EU, APAC, LATAM) into a global data warehouse mart. The developer wrote `SELECT * FROM us_sales UNION SELECT * FROM eu_sales UNION ...`. Combining 100 million sales rows with `UNION` forced a massive CPU deduplication sort that took 3.5 hours and regularly spilled to disk.
+  Technical Solution: Data engineers verified that regional transaction IDs were mutually exclusive (no duplicates across regions). Replacing `UNION` with **`UNION ALL`** eliminated the deduplication sort pass entirely, dropping pipeline execution time from 3.5 hours to 4 minutes.
+diagram:
+  type: "mermaid"
+  caption: "Set Operations: UNION ALL (Direct Append) vs UNION (Deduplication Pass) vs INTERSECT vs EXCEPT."
+  mermaid: |
+    graph TD
+        subgraph Union_All["UNION ALL (Fast Direct Append)"]
+            A1["Set A (10 Rows)"]
+            B1["Set B (10 Rows)"]
+            U1["Output: 20 Rows (0 Sorting / Deduplication Overhead!)"]
+            A1 & B1 --> U1
+        end
+
+        subgraph Union_Distinct["UNION (Deduplication Pass)"]
+            A2["Set A (10 Rows)"]
+            B2["Set B (10 Rows)"]
+            U2["Output: 15 Rows (Runs CPU Sort / Hash Deduplication)"]
+            A2 & B2 --> U2
+        end
+
+        style Union_All fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+        style Union_Distinct fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Default to **`UNION ALL`** for vertical data concatenation unless deduplication is explicitly required by business rules."
+  - "✔ Ensure column data types match exactly between `SELECT` statements to prevent implicit type casting overhead."
+  - "✔ Use **`EXCEPT`** (or `MINUS`) when writing automated data reconciliation scripts to detect missing or mismatched records between staging and production."
+  - "✔ Apply `WHERE` filters inside individual `SELECT` queries *before* the Set Operation to minimize row volume."
+  - "✔ Remember that `ORDER BY` in a Set Operation applies to the final combined output set and must be placed at the very end."
+commonMistakes:
+  - mistake: "Defaulting to `UNION` instead of `UNION ALL` when concatenating disjoint datasets."
+    whyIncorrect: "Forces the database engine to run a wasteful CPU sorting or hashing pass to remove duplicates that don't exist."
+  - mistake: "Mismatched column ordering or data types between queries in a Set Operation."
+    whyIncorrect: "Causes runtime type casting errors or aligns wrong columns vertically (e.g. mapping `email` to `phone`)."
+  - mistake: "Placing an ORDER BY clause inside individual SELECT queries of a UNION."
+    whyIncorrect: "Syntax error in ANSI SQL; sorting must be applied once at the end of the combined set."
+  - mistake: "Confusing Set Operations (vertical row concatenation) with Relational Joins (horizontal column extension)."
+    whyIncorrect: "Set Operations combine row sets vertically; Joins attach matching columns horizontally."
+performanceTips:
+  - "`UNION ALL` executes in $O(1)$ stream-passing time, appending rows directly to the output stream without buffering."
+  - "`UNION`, `INTERSECT`, and `EXCEPT` execute in $O(N log N)$ or $O(N)$ time by building in-memory hash tables or sorting result sets."
+  - "In BigQuery and Snowflake, `UNION ALL` over partitioned tables enables parallel scan streams."
+  - "Use `EXCEPT` for fast table comparison during database migration validation."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the operational difference between `UNION` and `UNION ALL` in SQL, and which one should you default to?"
+    whyInterviewersAsk: "Tests fundamental knowledge of set algebra, deduplication overhead, and query performance optimization."
+    answer: |
+      The difference comes down to **deduplication checking**:
+
+      - **`UNION ALL`**: Concatenates result sets vertically by taking all rows from Query A and appending all rows from Query B. It does **zero deduplication checks** and preserves all duplicate rows.
+      - **`UNION` (implicit `DISTINCT`)**: Concatenates result sets vertically and then executes an **automatic deduplication pass** (using an in-memory hash table or sort) to remove any identical duplicate rows across the combined output.
+
+      **Which to Default To**:
+      You should **always default to `UNION ALL`** unless business requirements explicitly demand deduplication.
+
+      Why? `UNION ALL` passes rows through memory instantaneously ($O(1)$ stream time). `UNION` forces the database engine to collect all rows in RAM, run a heavy CPU sorting or hashing pass ($O(N \log N)$ time), and frequently spill to disk on large datasets.
+
+      If you are combining data from two mutually exclusive tables (e.g. web logs and mobile logs), duplicates are impossible anyway. Using `UNION` wastes massive CPU and memory for no reason.
+    candidateMistakes: "Claiming UNION ALL is slower because it returns more total rows."
+    followUpQuestions:
+      - "What are the rules for Set Compatibility between UNION queries?"
+      - "Where must the ORDER BY clause be placed when using UNION ALL?"
+    tips: "Explain: UNION ALL = Direct append (0 sorting, fast). UNION = Append + Deduplication Sort (slow). Always default to UNION ALL."
+
+  - level: "Intermediate"
+    question: "How do you use `EXCEPT` (or `MINUS`) to write an automated Data Reconciliation script during a database migration?"
+    whyInterviewersAsk: "Evaluates candidate real-world technical skills in data quality auditing, schema migration validation, and set operations."
+    answer: |
+      During a database migration (e.g. migrating legacy Oracle to Snowflake), data engineers must prove that **100% of data rows and column attributes were migrated without loss or corruption**.
+
+      `EXCEPT` (or `MINUS` in Oracle) is the ideal set operator for building automated **Data Diff Reconciliation Scripts**.
+
+      Here is how it works:
+      `EXCEPT` returns all rows present in Query 1 that are **missing** from Query 2.
+
+      To perform a bi-directional data diff audit:
+
+      ```sql
+      -- Step 1: Check for rows in Source that are MISSING in Target
+      SELECT customer_id, email, balance FROM legacy_oracle.customers
+      EXCEPT
+      SELECT customer_id, email, balance FROM snowflake_dw.dim_customer;
+
+      -- Step 2: Check for rows in Target that do NOT exist in Source
+      SELECT customer_id, email, balance FROM snowflake_dw.dim_customer
+      EXCEPT
+      SELECT customer_id, email, balance FROM legacy_oracle.customers;
+      ```
+
+      If **0 rows** are returned by both queries, we have mathematical proof that every single record and column value matches perfectly across both databases. If rows are returned, `EXCEPT` isolates the exact corrupted or missing records for immediate investigation.
+    candidateMistakes: "Suggesting manual `COUNT(*)` checks alone (which miss row value corruptions where counts match)."
+    followUpQuestions:
+      - "Why is `COUNT(*)` insufficient for database migration validation?"
+      - "How does `INTERSECT` help verify common data sets?"
+    tips: "Detail: `EXCEPT` returns rows in Query 1 missing from Query 2. Bi-directional EXCEPT (Source EXCEPT Target and Target EXCEPT Source) proves 100% migration accuracy if 0 rows return."
+
+  - level: "Senior"
+    question: "Scenario: A multi-region retail warehouse runs a global daily sales report using `UNION ALL` across 20 regional tables. The query is timing out because each sub-query scans historical partitions. How do you optimize this distributed set operation?"
+    whyInterviewersAsk: "Tests senior data architect leadership in distributed query optimization, pushdown predicates, CTE partitioning, and view materialization."
+    answer: |
+      When a `UNION ALL` across 20 tables times out in a distributed warehouse (BigQuery / Snowflake / Spark SQL), the issue is usually that **partition filters and projections are not being pushed down into the 20 subqueries**, forcing 20 Full Table Scans.
+
+      Here is how I optimize this distributed set operation:
+
+      **1. Push Partition Filters into Every Sub-Query Branch**:
+         Ensure date filters are applied *inside* each individual `SELECT` branch of the `UNION ALL`, rather than filtering outside the combined CTE:
+         ```sql
+         -- EFFICIENT: Partition Pruning on all 20 tables upfront!
+         SELECT * FROM us_sales WHERE sales_date >= '2026-01-01'
+         UNION ALL
+         SELECT * FROM eu_sales WHERE sales_date >= '2026-01-01';
+         ```
+         Applying date filters inside each branch enables **Partition Pruning** across all 20 tables at Step 1 (`FROM`), skipping 99% of underlying storage files.
+
+      **2. Eliminate Projection Column Bloat**:
+         Instead of `SELECT *`, project ONLY the 4 required report columns (`store_id`, `sales_date`, `amount`). Columnar storage engines (Parquet) prune unused column blocks, reducing network shuffle payload by 80%.
+
+      **3. Materialize a Partitioned Union View (Gold Layer Mart)**:
+         If this 20-table `UNION ALL` is queried frequently by BI tools:
+         - Create a single **Medallion Gold Table** (`fact_global_sales`) partitioned by `sales_date` and `region`.
+         - Ingest regional tables asynchronously via CDC or scheduled dbt incremental models into `fact_global_sales`.
+         - BI tools query a single partitioned table instead of executing a live 20-table `UNION ALL` on every dashboard refresh.
+
+      Pushing down partition filters and materializing a conformed Gold table reduces execution time from a 5-minute timeout to 300 milliseconds.
+    candidateMistakes: "Placing `WHERE sales_date >= '2026-01-01'` outside the UNION ALL wrapper, which forces all 20 subqueries to scan all historical data before filtering."
+    followUpQuestions:
+      - "What is Partition Pushdown in distributed query optimizers?"
+      - "How do partition pruning footers work in Parquet files?"
+    tips: "Structure around: 1) Push date filters INSIDE every subquery branch for storage partition pruning -> 2) Replace `SELECT *` with explicit columns for Projection Pruning -> 3) Materialize a unified Gold table partitioned by date."
+---

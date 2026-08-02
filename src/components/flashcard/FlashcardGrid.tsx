@@ -26,7 +26,7 @@ export function FlashcardGrid({ cards, categorySlug, className }: FlashcardGridP
         const slug = categorySlug ?? card.category;
         return (
           <Link 
-            key={card.slug} 
+            key={card.id} 
             href={`/categories/${slug}/${card.slug}`}
             className="group block outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-xl"
           >

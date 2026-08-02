@@ -1,6 +1,7 @@
-import { Layers, Network, ExternalLink } from "lucide-react";
+import { Layers, Network } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import type { Diagram } from "@/types";
+import { MermaidDiagram } from "./MermaidDiagram";
 
 interface ArchitectureDiagramPlaceholderProps {
   diagram?: Diagram;
@@ -8,15 +9,17 @@ interface ArchitectureDiagramPlaceholderProps {
 }
 
 export function ArchitectureDiagramPlaceholder({ diagram, title }: ArchitectureDiagramPlaceholderProps) {
+  const isMermaid = diagram?.mermaid || diagram?.type === 'mermaid';
+
   return (
-    <section className="mb-12 animate-slide-up" aria-labelledby="diagram-heading">
+    <section id="diagram" className="mb-12 animate-slide-up scroll-mt-28" aria-labelledby="diagram-heading">
       <div className="flex items-center justify-between mb-4">
         <h2 id="diagram-heading" className="text-xl font-bold text-foreground flex items-center gap-2">
           <Network className="w-5 h-5 text-accent" />
           <span>Architecture Blueprint</span>
         </h2>
-        <span className="text-xs font-mono text-faint bg-surface-2 px-2.5 py-1 rounded-md">
-          {diagram?.type?.toUpperCase() ?? 'SYSTEM ARCHITECTURE'}
+        <span className="text-xs font-mono text-accent bg-accent/10 px-2.5 py-1 rounded-md font-semibold border border-accent/20">
+          {diagram?.type?.toUpperCase() ?? 'TECHNICAL BLUEPRINT'}
         </span>
       </div>
 
@@ -24,7 +27,24 @@ export function ArchitectureDiagramPlaceholder({ diagram, title }: ArchitectureD
         {/* Subtle grid pattern background for blueprint style */}
         <div className="absolute inset-0 bg-[linear-gradient(to_right,oklch(0.28_0.02_260/0.15)_1px,transparent_1px),linear-gradient(to_bottom,oklch(0.28_0.02_260/0.15)_1px,transparent_1px)] bg-[size:24px_24px] pointer-events-none" />
 
-        {diagram?.url ? (
+        {isMermaid && diagram?.mermaid ? (
+          <div className="relative z-10 space-y-2">
+            <MermaidDiagram chart={diagram.mermaid} caption={diagram.caption} />
+          </div>
+        ) : diagram?.code ? (
+          <div className="relative z-10 space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-mono font-bold text-accent uppercase tracking-wider">Topology Flow Diagram</span>
+              {diagram.caption && <span className="text-xs text-muted-foreground italic">{diagram.caption}</span>}
+            </div>
+            <div className="p-4 md:p-6 rounded-xl bg-surface-1/90 border border-border overflow-x-auto font-mono text-xs md:text-sm text-foreground leading-relaxed shadow-inner">
+              <pre className="text-accent/90 whitespace-pre">{diagram.code}</pre>
+            </div>
+            {diagram.caption && (
+              <p className="text-xs text-muted-foreground text-center italic">{diagram.caption}</p>
+            )}
+          </div>
+        ) : diagram?.url ? (
           <div className="relative z-10 flex flex-col items-center justify-center text-center py-4">
             <img 
               src={diagram.url} 
@@ -50,7 +70,6 @@ export function ArchitectureDiagramPlaceholder({ diagram, title }: ArchitectureD
               </p>
             </div>
 
-            {/* Simulated Data Flow Pipeline Diagram Placeholder */}
             <div className="w-full max-w-xl grid grid-cols-3 gap-3 pt-4">
               <div className="p-3 rounded-lg bg-surface-1 border border-border text-xs font-mono text-muted-foreground flex flex-col items-center justify-center">
                 <span className="text-accent font-bold">1. Ingestion</span>

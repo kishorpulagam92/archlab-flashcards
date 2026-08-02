@@ -1,0 +1,156 @@
+---
+title: "Aggregate Window Frames: ROWS vs. RANGE Bounds"
+category: "sql"
+subcategory: "Analytical Processing & Windowing"
+difficulty: "intermediate"
+tags: ["sql", "window-frames", "rows-between", "range-between", "running-total", "moving-average", "performance"]
+definition: "An Aggregate Window Frame defines the precise subset of rows within a partition that an aggregate window function (`SUM()`, `AVG()`, `COUNT()`) evaluates relative to the current row pointer. Window frames are defined using the `BETWEEN` specification, anchored by `ROWS` (physical row offsets) or `RANGE` (logical value bounds). `ROWS BETWEEN 6 PRECEDING AND CURRENT ROW` counts exactly 6 physical rows before the current row regardless of duplicate values. `RANGE BETWEEN INTERVAL 7 DAYS PRECEDING AND CURRENT ROW` evaluates all rows whose order value falls logically within a 7-day calendar window, handling duplicate date ties automatically. Window frames exist to calculate moving averages, running totals, and rolling financial ledgers. Data engineers use `ROWS` when computing fixed physical N-row moving averages and `RANGE` for temporal time-window aggregations. Mechanically, `ROWS` operates via simple memory index offsets, whereas `RANGE` requires evaluating logical value equality. The primary advantage of `ROWS` is extreme execution speed; the primary limitation of `RANGE` is heavy performance degradation and unexpected cumulative aggregation behavior on non-unique sort keys."
+whyItMatters: "Explicitly defining ROWS vs RANGE prevents memory spills and guarantees accurate running total calculations."
+whyItMattersBullets:
+  - "Business Value: Calculates rolling 7-day revenue, 30-day moving averages, and cumulative ledger balances accurately."
+  - "Performance Impact: Specifying `ROWS` instead of default `RANGE` speeds up query processing by up to 10x."
+  - "Scalability: Avoids memory spills during large sliding window operations across multi-gigabyte datasets."
+  - "Maintainability: Clarifies window evaluation boundaries explicitly for team code reviews."
+  - "Enterprise Use Cases: 30-day rolling active user calculations, running ledger balances, financial risk moving averages."
+syntax:
+  language: "sql"
+  filename: "window_frame_comparison.sql"
+  code: |
+    -- 1. ROWS Frame: Physical Offset (Moving 7-Row Average)
+    SELECT 
+        trade_date,
+        stock_symbol,
+        closing_price,
+        AVG(closing_price) OVER(
+            PARTITION BY stock_symbol 
+            ORDER BY trade_date 
+            ROWS BETWEEN 6 PRECEDING AND CURRENT ROW  -- Physical 7-row moving average
+        ) AS moving_7row_avg
+    FROM enterprise_finance.stock_prices;
+
+    -- 2. RANGE Frame: Logical Value Bound (Cumulative Running Total)
+    SELECT 
+        order_date,
+        amount,
+        SUM(amount) OVER(
+            ORDER BY order_date 
+            RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW -- Default implicit frame for cumulative totals!
+        ) AS cumulative_running_total
+    FROM enterprise_sales.daily_sales;
+  explanation: "Demonstrates physical ROWS frame for 7-row moving average and logical RANGE frame for cumulative running totals."
+realWorldExample: |
+  Industry: FinTech & Quantitative Trading.
+  Business Problem: A stock trading platform calculated 30-day moving averages across 50 million stock tick records. Using default `OVER (PARTITION BY symbol ORDER BY trade_date)` without specifying `ROWS` caused queries to run for 45 minutes, spilling 80 GB of intermediate state to disk.
+  Technical Solution: Explicitly specifying `ROWS BETWEEN 29 PRECEDING AND CURRENT ROW` informed the query planner to evaluate fixed physical memory offsets rather than tracking logical value range boundaries. Query execution time dropped from 45 minutes to 1.2 minutes with 0 disk spill.
+diagram:
+  type: "mermaid"
+  caption: "ROWS specifies physical row position offsets, while RANGE specifies logical value range boundaries."
+  mermaid: |
+    graph TD
+        subgraph ROWS_Specification["ROWS BETWEEN 2 PRECEDING AND CURRENT ROW"]
+            R_P2["Row -2 (Physical Offset -2)"]
+            R_P1["Row -1 (Physical Offset -1)"]
+            R_CURR["Row 0 (CURRENT ROW)"]
+        end
+
+        subgraph RANGE_Specification["RANGE BETWEEN 7 DAYS PRECEDING AND CURRENT ROW"]
+            D_P7["Dates: CurrentDate - 7 Days"]
+            D_P3["Dates: CurrentDate - 3 Days"]
+            D_CURR["Dates: CurrentDate (Includes ALL Duplicate Date Ties)"]
+        end
+
+        ROWS_FRAME["Evaluates Fixed 3 Physical Memory Rows"]
+        RANGE_FRAME["Evaluates Dynamic Logical Date Values (Variable Row Count)"]
+
+        R_P2 & R_P1 & R_CURR --> ROWS_FRAME
+        D_P7 & D_P3 & D_CURR --> RANGE_FRAME
+
+        style ROWS_Specification fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style RANGE_Specification fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style ROWS_FRAME fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Default to `ROWS` frame bounds whenever physical row count offsets are sufficient for performance."
+  - "✔ Use `RANGE` when evaluating true calendar time intervals (e.g. `RANGE BETWEEN INTERVAL 7 DAYS PRECEDING AND CURRENT ROW`)."
+  - "✔ Always specify explicit frame bounds rather than relying on implicit defaults in production queries."
+  - "✔ Use `UNBOUNDED PRECEDING` for cumulative running totals from partition start."
+  - "✔ Ensure the column in `ORDER BY` is non-null when using `RANGE` frames."
+commonMistakes:
+  - mistake: "Not realizing that ORDER BY inside OVER() activates an implicit default RANGE frame."
+    whyIncorrect: "Omitting frame specification defaults to `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, which evaluates logical range ties rather than physical rows."
+  - mistake: "Using RANGE frames with duplicate ORDER BY values and expecting individual row increments."
+    whyIncorrect: "If duplicate values exist in `RANGE`, all duplicate rows receive the SAME cumulative total value rather than incremental step-by-step running totals."
+  - mistake: "Using ROWS frame for calendar days when date records contain missing days."
+    whyIncorrect: "If dates are missing (e.g. weekends), `ROWS 6 PRECEDING` evaluates 7 physical rows spanning 10 calendar days, breaking 7-day business logic."
+  - mistake: "Reversing frame bound order (e.g. CURRENT ROW AND 6 PRECEDING)."
+    whyIncorrect: "Frame start bound must always precede frame end bound; reversing order causes a syntax compilation error."
+performanceTips:
+  - "`ROWS` evaluation uses $O(1)$ memory pointer offsets; `RANGE` evaluation requires logical value comparisons across partition buffers."
+  - "Specifying `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` speeds up running total queries in PostgreSQL, Snowflake, and Spark."
+  - "Combine `ROWS` frame specifications with partition key clustering for maximum throughput."
+  - "Avoid `RANGE` frames on un-indexed string or complex expressions."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the difference between ROWS and RANGE in SQL window frame specifications?"
+    whyInterviewersAsk: "Tests fundamental knowledge of window frame mechanics, physical row offsets, and logical value bounds."
+    answer: |
+      Start with a direct contrast of physical row position vs logical value range.
+
+      - **`ROWS`**: Specifies the window frame based on **physical row offsets** relative to the current row (e.g., `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` evaluates exactly 3 physical rows regardless of data values).
+      - **`RANGE`**: Specifies the window frame based on **logical value bounds** relative to the value in the `ORDER BY` column (e.g., `RANGE BETWEEN 7 PRECEDING AND CURRENT ROW` evaluates all rows whose order value falls within 7 units of the current row's value).
+
+      In an interview, explain how duplicate values affect both:
+      'If 3 rows share the exact same timestamp date:
+      - `ROWS` evaluates each row individually, stepping incrementally.
+      - `RANGE` treats all 3 duplicate date rows as a single logical tie, evaluating them together in the frame.'
+
+      Conclude with performance advice: 'Prefer `ROWS` for performance when physical row offsets are sufficient.'
+    candidateMistakes: "Claiming ROWS and RANGE are synonyms, or failing to explain tie handling in RANGE."
+    followUpQuestions:
+      - "What is the default window frame when ORDER BY is present inside OVER()?"
+      - "How do you write a cumulative running total from the start of a partition?"
+    tips: "Explain: ROWS = Physical row count offset (fast); RANGE = Logical value comparison (handles duplicate date ties)."
+
+  - level: "Intermediate"
+    question: "What is the implicit default window frame when ORDER BY is included in OVER(), and how does it affect running totals when duplicate sort keys exist?"
+    whyInterviewersAsk: "Evaluates candidate deep understanding of implicit ANSI SQL frame defaults and tie-value cumulative aggregate pitfalls."
+    answer: |
+      Structure your answer by explaining the **Implicit Frame Default** and the **Duplicate Key Tie Trap**.
+
+      When an `ORDER BY` clause is included inside `OVER()`, ANSI SQL automatically applies an implicit default frame:
+      `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`
+
+      Explain the duplicate key trap in an interview:
+      1) Because the default frame uses **`RANGE`**, all rows sharing identical values in the `ORDER BY` column are treated as logically equal.
+      2) When computing a running total (e.g. `SUM(amount) OVER (ORDER BY order_date)`), if 5 orders occurred on the same date (`2026-01-15`), the engine expands the `RANGE` frame to include ALL 5 duplicate date rows.
+      3) As a result, all 5 orders on `2026-01-15` receive the **EXACT SAME final cumulative total** instead of increasing step-by-step!
+
+      Conclude with the fix: 'To get true incremental step-by-step running totals when duplicate dates exist, explicitly specify `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`.'
+    candidateMistakes: "Not knowing that RANGE treats duplicate ORDER BY keys as a single tied block."
+    followUpQuestions:
+      - "Why does ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW fix duplicate date running totals?"
+      - "How does explicit ROWS frame specification improve Spark SQL execution speed?"
+    tips: "Explain default: RANGE UNBOUNDED PRECEDING AND CURRENT ROW. Traps duplicate keys by jumping cumulative total to same end value for all ties."
+
+  - level: "Senior"
+    question: "Scenario: A 500-million row financial ledger query computing 30-day rolling volatility is hanging in Spark SQL due to `RANGE` frame memory evaluation. How do you optimize it?"
+    whyInterviewersAsk: "Tests senior engineering performance diagnosis, physical execution tree analysis, and converting logical RANGE frames into high-performance physical ROWS or pre-aggregated date matrices."
+    answer: |
+      Answer using a diagnostic and refactoring framework addressing RANGE Memory Overhead, Data Density Verification, and Pre-Aggregated Windowing.
+
+      First, outline **Root-Cause Analysis**:
+      Executing `RANGE BETWEEN INTERVAL 30 DAYS PRECEDING AND CURRENT ROW` on 500 million un-indexed rows forces Spark's physical window operator into expensive logical value comparisons across large memory buffers, preventing SIMD vectorization and spilling state to executor disk.
+
+      Second, detail **Optimization Strategies**:
+      1) **Verify Date Density & Convert to `ROWS`**: If the financial ledger has a complete date sequence (1 row per day via pre-aggregation), replace `RANGE 30 DAYS` with `ROWS BETWEEN 29 PRECEDING AND CURRENT ROW`. `ROWS` replaces complex logical value evaluation with $O(1)$ memory pointer offsets, boosting speed by 10x.
+      2) **Pre-Aggregate to Daily Ledger CTE**: Group raw tick logs into daily summary rows before applying the 30-day rolling window:
+         `WITH DailyLedger AS (SELECT date, SUM(val) AS daily_val FROM raw GROUP BY date)`
+         `SELECT date, AVG(daily_val) OVER (ORDER BY date ROWS BETWEEN 29 PRECEDING AND CURRENT ROW) FROM DailyLedger`.
+      3) **Explicit Partitioning**: Ensure `PARTITION BY account_id` is present to scope memory buffers to individual accounts.
+
+      Conclude by demonstrating the result: 'Pre-aggregating to daily summaries and converting `RANGE` to `ROWS` eliminated executor disk spills and cut execution time from 2 hours to 4 minutes.'
+    candidateMistakes: "Attempting to fix memory issues solely by increasing cluster RAM without changing RANGE to ROWS or pre-aggregating."
+    followUpQuestions:
+      - "Why is ROWS execution fundamentally faster than RANGE in Spark Tungsten memory?"
+      - "How do missing calendar dates affect the decision to convert RANGE 30 DAYS to ROWS 29 PRECEDING?"
+    tips: "Structure around: 1) Pre-aggregate to daily density -> 2) Convert RANGE to ROWS (O(1) memory pointers) -> 3) Scope partitions."
+---

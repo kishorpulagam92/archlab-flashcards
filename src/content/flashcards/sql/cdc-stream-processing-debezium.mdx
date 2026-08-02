@@ -1,0 +1,181 @@
+---
+title: "Change Data Capture (CDC) & Stream Processing with Debezium"
+category: "sql"
+subcategory: "Data Warehousing & Data Modeling"
+difficulty: "advanced"
+tags: ["sql", "cdc", "change-data-capture", "debezium", "kafka", "stream-processing", "wal-replication"]
+definition: "Change Data Capture (CDC) is a real-time data integration design pattern that extracts row-level mutations (`INSERT`, `UPDATE`, `DELETE`) directly from transactional database Write-Ahead Logs (WAL / Binlog) and streams them continuously to downstream analytics systems without placing query load on primary databases. Open-source CDC tools like **Debezium** tail database transaction logs (e.g. PostgreSQL `pgoutput` WAL or MySQL Binlog) and emit structured JSON/Avro change events to **Apache Kafka** topics. Each CDC message captures the exact row state *before* (`before` struct) and *after* (`after` struct) the mutation, alongside metadata (`op`: `'c'` for create, `'u'` for update, `'d'` for delete, timestamp, transaction ID). CDC exists because legacy batch polling queries (`SELECT * WHERE updated_at > last_sync`) miss hard-deleted rows, fail to capture intermediate updates, and overload operational OLTP databases with heavy table scan queries. Data engineers process CDC streams into Bronze Lakehouses using Spark Streaming or Flink."
+whyItMatters: "CDC extracts real-time database mutations from Write-Ahead Logs with zero query impact on operational databases."
+whyItMattersBullets:
+  - "Business Value: Delivers sub-second real-time data replication for operational dashboards and fraud detection."
+  - "Performance Impact: Tail log files directly, eliminating heavy batch polling queries (`SELECT * WHERE updated_at > ...`)."
+  - "Scalability: Streams thousands of database mutations per second across Kafka distributed clusters."
+  - "Maintainability: Captures historical delete events and intermediate state mutations seamlessly."
+  - "Enterprise Use Cases: Real-time OLTP-to-Lakehouse replication, microservice event-driven sync, audit logging."
+syntax:
+  language: "sql"
+  filename: "cdc_debezium_demo.sql"
+  code: |
+    -- 1. Debezium CDC Kafka JSON Event Payload (PostgreSQL WAL capture of an UPDATE event)
+    /*
+    {
+      "schema": { ... },
+      "payload": {
+        "before": { "account_id": 1001, "balance": 500.00, "status": "ACTIVE" },
+        "after":  { "account_id": 1001, "balance": 250.00, "status": "ACTIVE" },
+        "source": { "version": "2.4", "connector": "postgresql", "db": "bank", "table": "accounts", "txId": 98421 },
+        "op": "u",                                            -- Operation: 'c' (insert), 'u' (update), 'd' (delete)
+        "ts_ms": 1770001200000
+      }
+    }
+    */
+
+    -- 2. Parsing CDC JSON Payload into Bronze Lakehouse Table (Databricks / Snowflake)
+    INSERT INTO enterprise_lake.bronze_cdc_events
+    SELECT 
+        raw_json:payload:after:account_id::INT AS account_id,
+        raw_json:payload:after:balance::NUMERIC(15,2) AS current_balance,
+        raw_json:payload:op::VARCHAR(1) AS operation_type,
+        TO_TIMESTAMP(raw_json:payload:ts_ms::BIGINT / 1000) AS event_timestamp
+    FROM enterprise_lake.stg_kafka_cdc_stream;
+  explanation: "Exhibits Debezium CDC JSON payload structure (`before`, `after`, `op`) and Bronze SQL parsing."
+realWorldExample: |
+  Industry: E-Commerce & Order Management.
+  Business Problem: An e-commerce platform ran hourly batch ETL queries (`SELECT * FROM orders WHERE updated_at > NOW() - INTERVAL '1 HOUR'`) to sync orders to the data warehouse. The batch queries locked OLTP database tables during peak shopping hours, causing checkout slowdowns. Furthermore, when customers cancelled orders and rows were `DELETE`d from the source, the warehouse never received the delete notification, causing over-reported sales figures.
+  Technical Solution: Data engineers deployed **Debezium CDC** tailing PostgreSQL WAL logs. Order mutations streamed to Kafka in 20 milliseconds with zero database table locks. Delete events (`op: 'd'`) automatically triggered tombstone processing in the lakehouse, restoring 100% financial metric accuracy.
+diagram:
+  type: "mermaid"
+  caption: "Change Data Capture (CDC) Flow: PostgreSQL WAL -> Debezium Connector -> Kafka -> Lakehouse Stream."
+  mermaid: |
+    graph LR
+        subgraph OLTP_DB["Primary OLTP Database"]
+            PG["PostgreSQL Engine"]
+            WAL["Write-Ahead Log (WAL / Binlog)"]
+            PG -. App Writes .-> WAL
+        end
+
+        subgraph CDC_Pipeline["CDC Streaming Pipeline"]
+            DEB["Debezium CDC Connector<br/>Tails WAL Logs (0 Table Locks!)"]
+            KAF["Apache Kafka Topic<br/>(db.public.orders)"]
+            WAL --> DEB --> KAF
+        end
+
+        subgraph Lakehouse["Data Lakehouse Storage"]
+            SPK["Spark Streaming / Flink"]
+            BRONZE["Bronze CDC Table"]
+            KAF --> SPK --> BRONZE
+        end
+
+        style OLTP_DB fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style CDC_Pipeline fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Lakehouse fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Use log-based **CDC (Debezium)** instead of query-based batch polling to eliminate operational database query load."
+  - "✔ Enable logical replication (`wal_level = logical` in Postgres) to allow Debezium to capture transaction logs."
+  - "✔ Ensure CDC Kafka topics use **Log Compaction** based on the primary key to manage storage growth."
+  - "✔ Capture both `before` and `after` structs to allow point-in-time auditing and delta calculations."
+  - "✔ Use Schema Registry (Avro / Protobuf) to manage CDC schema evolution automatically."
+commonMistakes:
+  - mistake: "Relying on `updated_at` column batch polling instead of log-based CDC."
+    whyIncorrect: "Misses hard `DELETE` operations, misses intermediate updates occurring between poll intervals, and overloads OLTP CPU with table scans."
+  - mistake: "Failing to allocate sufficient disk space for database WAL replication slots."
+    whyIncorrect: "If the CDC connector disconnects, WAL logs accumulate on disk, filling database storage and crashing the primary database!"
+  - mistake: "Assuming CDC streams deliver events in strict globally ordered sequences across multiple Kafka partitions."
+    whyIncorrect: "Ordering is guaranteed ONLY within a single Kafka partition (sharded by primary key); use record timestamps to order events."
+  - mistake: "Ignoring schema evolution when source system columns are dropped or added."
+    whyIncorrect: "Breaks downstream JSON/Avro parsing models in the lakehouse pipeline."
+performanceTips:
+  - "Debezium tails binary WAL logs, consuming less than 1% CPU on the primary operational database server."
+  - "Kafka Log Compaction retains only the latest record state per primary key, acting as a real-time key-value cache."
+  - "In Delta Lake / Iceberg, process CDC event streams using `MERGE INTO` or Delta Live Tables `APPLY CHANGES INTO`."
+  - "Use Avro compact binary serialization instead of raw JSON to reduce network streaming payload sizes by 70%."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is Change Data Capture (CDC), how does Debezium work, and why is log-based CDC superior to query-based batch polling?"
+    whyInterviewersAsk: "Tests fundamental knowledge of real-time streaming architectures, database write-ahead logs, and ETL extraction patterns."
+    answer: |
+      **Change Data Capture (CDC)** is a real-time data integration pattern that automatically captures row-level database mutations (`INSERT`, `UPDATE`, `DELETE`) and streams them to downstream analytics systems.
+
+      **How Debezium Works**:
+      Debezium is an open-source CDC platform that connects to operational databases (PostgreSQL, MySQL, Oracle) and **tails their physical Write-Ahead Logs (WAL / Binlog)**. It reads binary change records and emits structured change events to Apache Kafka topics in milliseconds.
+
+      **Why Log-Based CDC is Superior to Query-Based Batch Polling (`WHERE updated_at > ...`)**:
+      1. **Zero Database Query Overhead**: Reads binary WAL logs off disk/memory buffers without executing expensive `SELECT` queries or acquiring table locks on the operational database.
+      2. **Captures Hard Deletes**: Captures `DELETE` statements (`op: 'd'`), whereas batch polling queries miss deleted rows completely.
+      3. **Captures Intermediate Mutations**: If a row updates 5 times in 1 hour, CDC captures all 5 state transitions; batch polling captures only the final state.
+      4. **Sub-Second Latency**: Streams changes in milliseconds instead of waiting for hourly batch jobs.
+    candidateMistakes: "Claiming Debezium executes periodic SELECT queries against source tables."
+    followUpQuestions:
+      - "What are `before` and `after` structs in Debezium payload JSON?"
+      - "What is `wal_level = logical` in PostgreSQL?"
+    tips: "Explain: CDC = Real-time stream of database mutations from Write-Ahead Logs. Superior to batch polling because: 1) 0 query load, 2) Captures hard deletes, 3) Captures intermediate updates, 4) Sub-second latency."
+
+  - level: "Intermediate"
+    question: "How do you handle hard `DELETE` events from a Debezium CDC stream in a downstream Delta Lake / Snowflake Data Lakehouse?"
+    whyInterviewersAsk: "Evaluates candidate technical skills in CDC event payload parsing, tombstone event handling, and lakehouse merge strategies."
+    answer: |
+      Handling hard `DELETE` events from a CDC stream requires processing Debezium's operation flag (`op: 'd'`) and tombstone records in the downstream lakehouse.
+
+      **How Debezium Emits Delete Events**:
+      When a row is deleted in PostgreSQL, Debezium emits two events:
+      1. A delete event where `op = 'd'`, containing the `before` struct (state prior to deletion) and a `NULL` `after` struct.
+      2. A **Tombstone Event**: A message with a valid key but a `NULL` payload, indicating to Kafka log compaction that the key is deleted.
+
+      **How to Process Deletes in the Data Lakehouse**:
+
+      - **Option 1: Soft Delete Flag in Lakehouse (Recommended for Auditability)**:
+        Instead of physically deleting the row in the lakehouse, process the CDC stream into Silver tables marking an `is_deleted` boolean flag:
+        ```sql
+        MERGE INTO enterprise_lake.silver_orders t
+        USING cdc_stream_staging s ON t.order_id = s.order_id
+        WHEN MATCHED AND s.op = 'd' THEN
+            UPDATE SET t.is_deleted = TRUE, t.updated_at = s.event_timestamp
+        WHEN MATCHED AND s.op IN ('c', 'u') THEN
+            UPDATE SET t.amount = s.after_amount, t.is_deleted = FALSE
+        WHEN NOT MATCHED AND s.op IN ('c', 'u') THEN
+            INSERT (order_id, amount, is_deleted) VALUES (s.order_id, s.after_amount, FALSE);
+        ```
+
+      - **Option 2: Physical DELETE in Lakehouse**:
+        Execute a physical `DELETE` matching the primary key when `op = 'd'`.
+
+      Using a soft-delete `is_deleted = TRUE` merge pattern preserves historical analytics compliance while accurately excluding deleted records from active BI reporting.
+    candidateMistakes: "Ignoring delete events (`op: 'd'`), causing deleted source rows to remain permanently active in downstream reporting."
+    followUpQuestions:
+      - "What is a Kafka Tombstone record?"
+      - "How does Databricks Delta Live Tables `APPLY CHANGES INTO` handle CDC deletes?"
+    tips: "Detail: 1) Debezium emits `op: 'd'` with `before` struct populated and `after: NULL`. 2) Process in Lakehouse using `MERGE INTO` setting `is_deleted = TRUE` (Soft Delete) or executing physical `DELETE`."
+
+  - level: "Senior"
+    question: "Scenario: A mission-critical PostgreSQL database CDC replication slot experiences a network outage. The Debezium connector disconnects for 12 hours. Database WAL storage is at 90% disk capacity, threatening a full database crash. How do you resolve the WAL storage emergency while guaranteeing zero data loss?"
+    whyInterviewersAsk: "Tests senior database administrator and data architect leadership in resolving WAL replication slot disk exhaustion emergencies, managing Debezium offset recovery, and preventing database outages."
+    answer: |
+      This is a high-severity production emergency. In PostgreSQL, an active replication slot retains WAL files on disk until the CDC consumer (Debezium) acknowledges receipt. If Debezium stays disconnected for 12 hours, WAL files accumulate on the primary database, and hitting 100% disk capacity will crash the primary operational database!
+
+      Here is my emergency remediation strategy:
+
+      **1. Immediate Database Crash Prevention (Protect Operational DB First!)**:
+         - Inspect replication slot status: `SELECT * FROM pg_replication_slots;`.
+         - Check WAL disk consumption. If disk capacity is at 95% and about to crash:
+           - **Temporary Emergency Relief**: Increase database disk volume online (AWS EBS / Cloud Disk auto-expansion) by 100 GB to buy time without dropping the slot.
+           - *If disk expansion is impossible*: Dropping the replication slot (`pg_drop_replication_slot()`) prevents the database crash, BUT invalidates CDC stream continuity (requires a full re-snapshot later). **Prioritize database uptime!**
+
+      **2. Restore Debezium Connectivity & Fast-Forward Processing**:
+         - Resolve the network interface failure between Debezium and PostgreSQL.
+         - Restart Debezium with increased memory buffers and max batch size (`max.batch.size = 20480`, `max.queue.size = 81920`) to accelerate WAL consumption.
+         - Monitor `pg_replication_slots.wal_status` as Debezium consumes backlogged WAL files at 50,000 events/sec.
+
+      **3. Downstream Lakehouse Idempotent Catch-Up**:
+         - Ensure the downstream Spark/Delta Lake ingestion pipeline uses **Idempotent Merge Operations (`MERGE INTO`)** keyed on primary key and WAL sequence LSN (`pg_lsn`).
+         - As the 12-hour backlog of CDC events floods into Kafka and Delta Lake, the `MERGE` statement overwrites records deterministically using transaction sequence numbers (`LSN`), preventing duplicate record creation.
+
+      **4. Architectural Prevention**:
+         - Set `max_slot_wal_keep_size = 50GB` in `postgresql.conf`. This safety cap forces Postgres to drop stale replication slots automatically before WAL files fill the disk to 100%, protecting primary database availability.
+
+      Expanding disk capacity, accelerating Debezium WAL consumption batch sizes, and enforcing LSN-keyed idempotent lakehouse merges resolves the emergency with zero data loss.
+    candidateMistakes: "Dropping the replication slot immediately without checking if disk expansion is available, forcing an unnecessary 10-hour full database re-snapshot."
+    followUpQuestions:
+      - "What is `max_slot_wal_keep_size` in PostgreSQL 13+?"
+      - "How does Debezium track its offset position using Kafka connect offset topics?"
+    tips: "Structure around: 1) Protect DB: Expand disk volume online or drop slot if 99% full. 2) Accelerate Debezium: Increase `max.batch.size` to consume WAL backlog. 3) Downstream: Use LSN sequence numbers in `MERGE INTO` for idempotent catch-up. 4) Prevention: Set `max_slot_wal_keep_size`."
+---

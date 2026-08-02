@@ -1,0 +1,173 @@
+---
+title: "Data Quality SQL Checks & Automated Data Testing"
+category: "sql"
+subcategory: "Security & Governance"
+difficulty: "intermediate"
+tags: ["sql", "data-quality", "data-testing", "dbt-test", "data-governance", "assertions", "data-engineering"]
+definition: "Data Quality SQL Checks and Automated Data Testing represent database assertions, constraint verifications, and SQL test suites used to detect, quarantine, and alert on corrupted, missing, duplicate, or out-of-range data records before they leak into enterprise BI dashboards or machine learning models. Automated Data Quality testing operates across four primary data assertion types: **Uniqueness** (`COUNT(id) = COUNT(DISTINCT id)`), **Non-Null Integrity** (`COUNT(*) WHERE col IS NULL = 0`), **Referential Integrity** (`NOT EXISTS (SELECT 1 FROM parent)`), and **Value Domain Constraints** (`WHERE amount < 0` or `WHERE status NOT IN ('ACTIVE', 'CLOSED')`). Frameworks like **dbt tests** (`not_null`, `unique`, `relationships`, `accepted_values`) and **Great Expectations** compile declarative data test assertions into executable SQL validation queries. Data Quality checks exist because real-world upstream APIs break schemas, operational databases emit duplicate CDC events, and web forms produce invalid text entries. Data engineers place Automated SQL Quality Checks at Silver-layer data pipeline boundaries. Mechanically, test queries execute conditional aggregate assertions against staging tables; if a test query returns $>0$ failure rows, the pipeline halts or routes bad rows to a quarantine table. The primary advantage of SQL Data Quality checks is preventing corrupted data from reaching business executives; the primary limitation is additional compute execution time during pipeline runs."
+whyItMatters: "Automated Data Quality SQL checks catch schema breakage, duplicates, and invalid metrics before they corrupt executive dashboards."
+whyItMattersBullets:
+  - "Business Value: Protects executive trust by preventing bad data from corrupting financial reports and customer metrics."
+  - "Performance Impact: Quarantining invalid rows early prevents expensive downstream pipeline re-runs and manual data cleanups."
+  - "Scalability: Automates quality assertions across petabyte data lakehouses using dbt and Great Expectations."
+  - "Maintainability: Centralizes data validation rules into version-controlled SQL test files."
+  - "Enterprise Use Cases: dbt Silver-layer quality assertions, financial ledger reconciliation, CDC deduplication testing."
+syntax:
+  language: "sql"
+  filename: "data_quality_checks.sql"
+  code: |
+    -- 1. SQL Uniqueness Assertion (Fails if duplicate customer IDs exist!)
+    SELECT customer_id, COUNT(*) AS duplicate_count
+    FROM enterprise_dw.dim_customer
+    GROUP BY customer_id
+    HAVING COUNT(*) > 1;                                            -- Expect 0 rows returned!
+
+    -- 2. Referential Integrity Check (Fails if fact orders reference non-existent customers!)
+    SELECT o.order_id, o.customer_id
+    FROM enterprise_dw.fact_sales o
+    LEFT JOIN enterprise_dw.dim_customer c ON o.customer_id = c.customer_id
+    WHERE c.customer_id IS NULL;                                   -- Expect 0 rows returned!
+
+    -- 3. Value Domain Assertion (Quarantining corrupted negative order amounts!)
+    INSERT INTO enterprise_dw.quarantine_invalid_orders
+    SELECT * FROM enterprise_dw.stg_orders
+    WHERE order_amount < 0.00 OR order_date > CURRENT_DATE();
+  explanation: "Demonstrates SQL quality checks for uniqueness, referential integrity, and quarantining invalid rows."
+realWorldExample: |
+  Industry: FinTech & Payment Processing.
+  Business Problem: A payment gateway updated its API. A bug caused duplicate payment settlement records to be emitted to the data lakehouse. Because no automated data quality checks existed, executive dashboards double-reported daily transaction volume by $15 million for 3 days before a finance manager noticed the error.
+  Technical Solution: Data engineers implemented automated **dbt Data Quality SQL Tests** (`unique` on `transaction_id`, `not_null` on `amount`, `accepted_values` on `currency`). When API duplication recurred, the automated test failed instantly, halted the Gold mart build, and sent a Slack alert to on-call engineers.
+diagram:
+  type: "mermaid"
+  caption: "Bronze Ingestion -> Silver Automated SQL Quality Checks (Pass -> Gold Marts / Fail -> Quarantine & Alert)."
+  mermaid: |
+    graph TD
+        subgraph Ingestion["Raw Data Ingestion (Bronze Layer)"]
+            RAW["Raw Ingest Data"]
+        end
+
+        subgraph Quality_Gate["Automated Data Quality SQL Checks (Silver Gate)"]
+            TEST1["Check Uniqueness (COUNT > 1)"]
+            TEST2["Check Non-Null Integrity"]
+            TEST3["Check Value Domain (amount >= 0)"]
+        end
+
+        subgraph Outcome["Pipeline Execution Outcome"]
+            PASS["PASS: Build Gold BI Marts & Dashboards"]
+            FAIL["FAIL: Route Bad Rows to Quarantine & Fire PagerDuty Alert!"]
+        end
+
+        RAW --> TEST1 & TEST2 & TEST3
+        TEST1 & TEST2 & TEST3 -- "0 Errors" --> PASS
+        TEST1 & TEST2 & TEST3 -- ">0 Failure Rows" --> FAIL
+
+        style Ingestion fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+        style Quality_Gate fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Outcome fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Enforce the **Four Core Data Quality Checks** on every Silver table: Uniqueness, Non-Null, Referential Integrity, and Value Range."
+  - "✔ Implement **Quarantine Tables** (`quarantine_bad_orders`) to isolate failing rows without crashing the entire ingestion pipeline."
+  - "✔ Use **dbt test** or **Great Expectations** to version-control data assertions directly alongside data transformation code."
+  - "✔ Configure automated PagerDuty or Slack alerts when Data Quality test failures exceed specified threshold limits."
+  - "✔ Run Data Quality checks BEFORE promoting data from Silver layer tables into public Gold BI marts."
+commonMistakes:
+  - mistake: "Relying on end-user BI dashboard consumers to discover data quality errors."
+    whyIncorrect: "Destroys executive trust in data analytics and exposes the company to financial and compliance risks."
+  - mistake: "Configuring pipeline tests to silently swallow or ignore test failures."
+    whyIncorrect: "Allows corrupted data to leak into downstream machine learning models and executive reports without developer awareness."
+  - mistake: "Writing slow, un-indexed Data Quality test queries over petabyte tables."
+    whyIncorrect: "Forces massive full table scans, bloating cloud compute costs; execute test assertions over recent incremental date partitions instead."
+  - mistake: "Testing data quality ONLY at the final Gold BI report layer."
+    whyIncorrect: "Makes root-cause debugging difficult; test data quality at Silver boundaries to isolate where corruption occurred."
+performanceTips:
+  - "Run incremental Data Quality SQL checks (`WHERE loaded_at >= CURRENT_DATE() - INTERVAL '1 day'`) to prune historical storage scans."
+  - "Use `EXISTS` instead of `LEFT JOIN ... WHERE IS NULL` for fast referential integrity testing."
+  - "In Snowflake and BigQuery, dbt test assertions compile into zero-copy metadata queries for simple non-null checks."
+  - "Pre-calculate data quality metrics during Silver staging to expose data freshness SLA dashboards."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What are the four core types of Data Quality SQL Checks every data pipeline should enforce?"
+    whyInterviewersAsk: "Tests fundamental knowledge of data testing, data governance, and pipeline reliability."
+    answer: |
+      Start with a direct listing of the four core data quality checks.
+
+      The four core types of Data Quality SQL checks are:
+      1) **Uniqueness Checks**: Asserts that primary key or transaction ID columns contain no duplicate values (`COUNT(id) = COUNT(DISTINCT id)`).
+      2) **Non-Null Integrity Checks**: Asserts that mandatory attributes (e.g. `customer_id`, `created_at`, `amount`) contain zero `NULL` values (`COUNT(*) WHERE col IS NULL = 0`).
+      3) **Referential Integrity Checks**: Asserts that foreign keys in fact tables match valid primary keys in dimension tables (`NOT EXISTS` check).
+      4) **Value Domain / Range Checks**: Asserts that numeric or categorical attributes fall within valid business boundaries (`amount >= 0`, `status IN ('ACTIVE', 'CLOSED')`).
+
+      Conclude by stating: 'Enforcing these four checks at Silver pipeline boundaries prevents corrupted data from ever reaching executive dashboards.'
+    candidateMistakes: "Focusing only on row count checks while ignoring uniqueness and referential integrity."
+    followUpQuestions:
+      - "How does dbt implement `not_null` and `unique` tests?"
+      - "What is a Quarantine Table in data engineering?"
+    tips: "Explain: 4 Core Checks = Uniqueness (no dupes), Non-Null (no missing required fields), Referential Integrity (valid foreign keys), Value Range (valid business bounds)."
+
+  - level: "Intermediate"
+    question: "How do dbt Data Tests work under the hood, and what happens when a test query returns rows?"
+    whyInterviewersAsk: "Evaluates candidate technical proficiency with dbt data testing, test compilation mechanics, and CI/CD integration."
+    answer: |
+      Structure your answer around **SQL Test Compilation**, **Failure Row Thresholds**, and **CI/CD Pipeline Halting**.
+
+      1) **How dbt Data Tests Work Under the Hood**:
+         - A dbt test (e.g., `unique` or a custom SQL test file in `tests/`) is simply a **declarative SQL `SELECT` statement** compiled by dbt.
+         - The test query is written to select **failing / non-conforming rows** (e.g. `SELECT id, COUNT(*) FROM t GROUP BY id HAVING COUNT(*) > 1`).
+
+      2) **What Happens During Execution (`dbt test`)**:
+         - dbt executes the compiled SQL query against the target database warehouse.
+         - If the test query returns **`0` rows**, the test **PASSES**.
+         - If the test query returns **`> 0` rows**, dbt marks the test as **FAILED**, logs the failing row count, and returns an exit code of `1`.
+         - In a CI/CD pipeline or Airflow DAG, a failed dbt test **halts downstream model compilation**, preventing corrupted Silver data from building Gold BI marts.
+
+      Conclude by stating: 'dbt tests compile SQL queries that return failing rows; returning 0 rows means pass, returning >0 rows halts the pipeline.'
+    candidateMistakes: "Thinking dbt tests return TRUE/FALSE boolean flags directly in SQL."
+    followUpQuestions:
+      - "What is the difference between `dbt test` severity `warn` vs `error`?"
+      - "How do you store failing test rows in dbt (`--store-failures`)?"
+    tips: "Detail: dbt tests compile SQL that SELECTs failing rows. 0 rows = PASS. >0 rows = FAIL (halts Airflow/dbt pipeline)."
+
+  - level: "Senior"
+    question: "Scenario: An enterprise data lakehouse ingests 100 million real-time CDC records daily. Upstream source databases frequently emit malformed records. Halting the entire pipeline for 10 bad records causes SLA breaches, but letting bad records into Gold marts causes compliance failures. Design an automated Data Quality Quarantine Architecture."
+    whyInterviewersAsk: "Tests senior data engineer leadership in designing Non-Blocking Pipeline Architectures, Dead-Letter / Quarantine Tables, and Data Governance alerting."
+    answer: |
+      Answer using an architectural Non-Blocking Data Quality Quarantine Blueprint (Bronze Ingestion -> Silver Quality Routing -> Gold Mart Build + Asynchronous Remediation).
+
+      First, analyze **The Architectural Trade-Off**:
+      - Hard halting the pipeline for 10 bad rows out of 100M breaks 99.999% SLA targets for business users.
+      - Ignoring bad rows corrupts Gold BI marts and compliance ledgers.
+      - *Solution*: Implement **Automated Data Quality Routing & Quarantine Tables**.
+
+      Second, detail the **Quarantine Pipeline Architecture**:
+      1) **Silver-Layer Data Quality Routing (dbt / Spark)**:
+         During Silver transformation, evaluate all incoming rows against data quality assertion rules:
+         ```sql
+         -- Split Ingestion Stream into Valid vs Quarantine Rows
+         WITH ValidatedRows AS (
+             SELECT *,
+                 CASE 
+                     WHEN customer_id IS NULL THEN 'MISSING_CUSTOMER_ID'
+                     WHEN transaction_amount < 0.00 THEN 'INVALID_NEGATIVE_AMOUNT'
+                     WHEN transaction_date > CURRENT_DATE() THEN 'FUTURE_TIMESTAMP'
+                     ELSE 'VALID'
+                 END AS quality_flag
+             FROM bronze.stg_transactions
+         )
+         -- Route Valid Rows to Silver Mart (99.99% of data proceeds uninterrupted!)
+         INSERT INTO silver.transactions SELECT * FROM ValidatedRows WHERE quality_flag = 'VALID';
+
+         -- Route Failing Rows to Quarantine Table
+         INSERT INTO silver.quarantine_transactions SELECT *, CURRENT_TIMESTAMP() AS quarantined_at FROM ValidatedRows WHERE quality_flag != 'VALID';
+         ```
+      2) **Gold Mart Build**: Gold BI marts build exclusively from `silver.transactions`, delivering sub-second dashboards with 100% clean data on schedule.
+      3) **Automated Alerting & Remediation Loop**:
+         - Fire a Slack / PagerDuty alert if `COUNT(*) FROM quarantine_transactions` exceeds 0.1% threshold.
+         - Data stewards inspect the Quarantine Table, fix upstream source issues, and run a re-ingestion utility to move corrected records from Quarantine to Silver.
+
+      Conclude by demonstrating results: 'Quarantine Data Routing maintained 99.999% SLA uptime for 99.99% of valid records while isolating 100% of malformed rows for zero-downtime remediation.'
+    candidateMistakes: "Choosing between hard-halting everything vs silently swallowing bad data, ignoring the Quarantine Table architectural option."
+    followUpQuestions:
+      - "How do you handle schema evolution errors in Bronze tables?"
+      - "What metric threshold should trigger a hard pipeline halt vs a warning alert?"
+    tips: "Structure around: 1) Evaluate rows in Silver layer with `quality_flag` -> 2) Valid rows (`quality_flag = 'VALID'`) build Gold marts uninterrupted (99.999% SLA preserved) -> 3) Invalid rows route to `quarantine_table` -> 4) Alert data stewards for async remediation."
+---

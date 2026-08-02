@@ -2,13 +2,18 @@ import * as React from "react";
 import type { Flashcard, FlashcardMeta } from "@/types";
 import { FlashcardHeader } from "./FlashcardHeader";
 import { FlashcardDefinitionCallout } from "./FlashcardDefinitionCallout";
+import { SyntaxCard } from "./SyntaxCard";
 import { ArchitectureDiagramPlaceholder } from "./ArchitectureDiagramPlaceholder";
+import { BestPracticesCard } from "./BestPracticesCard";
+import { CommonMistakesCard } from "./CommonMistakesCard";
+import { PerformanceTipsCard } from "./PerformanceTipsCard";
 import { InterviewQuestionCard } from "./InterviewQuestionCard";
 import { KeyTakeawaysCard } from "./KeyTakeawaysCard";
 import { RelatedConcepts } from "./RelatedConcepts";
+import { ReferencesCard } from "./ReferencesCard";
 import { FlashcardPagination } from "./FlashcardPagination";
 import { Card } from "@/components/ui/Card";
-import { Lightbulb, Code2, Bookmark, Share2 } from "lucide-react";
+import { Lightbulb, Briefcase } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface FlashcardViewerProps {
@@ -46,31 +51,47 @@ export function FlashcardViewer({
         categoryName={categoryName} 
       />
 
-      {/* Quick Documentation Navigation Outline Bar */}
-      <div className="sticky top-20 z-20 mb-10 py-2.5 px-4 rounded-xl bg-surface-1/90 backdrop-blur border border-border flex items-center justify-between text-xs font-semibold text-muted-foreground overflow-x-auto gap-4 scrollbar-none shadow-sm">
+      {/* Sticky Quick Navigation Outline Bar for All 12 Sections */}
+      <div className="sticky top-20 z-20 mb-10 py-2.5 px-4 rounded-xl bg-surface-1/90 backdrop-blur border border-border flex items-center justify-between text-xs font-semibold text-muted-foreground overflow-x-auto gap-3 scrollbar-none shadow-sm">
         <span className="text-accent uppercase tracking-wider font-bold shrink-0">Quick Jump</span>
-        <div className="flex items-center gap-3.5 shrink-0 text-faint font-medium">
+        <div className="flex items-center gap-3 shrink-0 text-faint font-medium">
           <a href="#definition" className="hover:text-foreground transition-colors">1. Definition</a>
           <span>•</span>
           <a href="#why-it-matters" className="hover:text-foreground transition-colors">2. Why It Matters</a>
           <span>•</span>
-          <a href="#diagram" className="hover:text-foreground transition-colors">3. Blueprint</a>
-          <span>•</span>
+          {card.syntax && (
+            <>
+              <a href="#syntax" className="hover:text-foreground transition-colors">3. Syntax</a>
+              <span>•</span>
+            </>
+          )}
           <a href="#example" className="hover:text-foreground transition-colors">4. Example</a>
           <span>•</span>
-          <a href="#interview-qa" className="hover:text-foreground transition-colors">5. Interview Q&amp;A</a>
+          <a href="#diagram" className="hover:text-foreground transition-colors">5. Blueprint</a>
           <span>•</span>
-          <a href="#takeaways" className="hover:text-foreground transition-colors">6. Takeaways</a>
+          <a href="#best-practices" className="hover:text-foreground transition-colors">6. Best Practices</a>
+          <span>•</span>
+          <a href="#common-mistakes" className="hover:text-foreground transition-colors">7. Mistakes</a>
+          <span>•</span>
+          <a href="#performance" className="hover:text-foreground transition-colors">8. Performance</a>
+          <span>•</span>
+          <a href="#interview-qa" className="hover:text-foreground transition-colors">9. Interview Q&amp;A</a>
+          <span>•</span>
+          <a href="#takeaways" className="hover:text-foreground transition-colors">10. Takeaways</a>
+          <span>•</span>
+          <a href="#related" className="hover:text-foreground transition-colors">11. Related</a>
+          <span>•</span>
+          <a href="#references" className="hover:text-foreground transition-colors">12. References</a>
         </div>
       </div>
 
-      {/* 2. Core Definition */}
+      {/* 1. Core Definition */}
       <div id="definition">
         <FlashcardDefinitionCallout definition={card.definition} />
       </div>
 
-      {/* 3. Why It Matters */}
-      {card.whyItMatters && (
+      {/* 2. Why It Matters */}
+      {(card.whyItMatters || (card.whyItMattersBullets && card.whyItMattersBullets.length > 0)) && (
         <section id="why-it-matters" className="mb-12 animate-slide-up scroll-mt-28" aria-labelledby="why-it-matters-heading">
           <div className="flex items-center gap-2 mb-4">
             <Lightbulb className="w-5 h-5 text-warning" />
@@ -78,26 +99,36 @@ export function FlashcardViewer({
               Why It Matters
             </h2>
           </div>
-          <Card className="p-6 md:p-8 bg-surface-1 border-border">
-            <p className="text-base md:text-lg text-foreground leading-relaxed">
-              {card.whyItMatters}
-            </p>
+          <Card className="p-6 md:p-8 bg-surface-1 border-border space-y-4">
+            {card.whyItMatters && (
+              <p className="text-base md:text-lg text-foreground leading-relaxed">
+                {card.whyItMatters}
+              </p>
+            )}
+            {card.whyItMattersBullets && card.whyItMattersBullets.length > 0 && (
+              <ul className="space-y-2.5 pt-2 border-t border-border/60">
+                {card.whyItMattersBullets.map((bullet, idx) => (
+                  <li key={idx} className="flex items-start gap-2.5 text-sm md:text-base text-muted-foreground leading-relaxed">
+                    <span className="text-accent font-bold mt-0.5">•</span>
+                    <span>{bullet}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
         </section>
       )}
 
-      {/* 4. Architecture Diagram Placeholder */}
-      <div id="diagram" className="scroll-mt-28">
-        <ArchitectureDiagramPlaceholder diagram={card.diagram} title={card.title} />
-      </div>
+      {/* 3. Syntax / Command */}
+      {card.syntax && <SyntaxCard syntax={card.syntax} />}
 
-      {/* 5. Real-world Example / Code */}
+      {/* 4. Practical Real-World Enterprise Example */}
       {card.realWorldExample && (
         <section id="example" className="mb-12 animate-slide-up scroll-mt-28" aria-labelledby="real-world-example-heading">
           <div className="flex items-center gap-2 mb-4">
-            <Code2 className="w-5 h-5 text-accent" />
+            <Briefcase className="w-5 h-5 text-accent" />
             <h2 id="real-world-example-heading" className="text-xl font-bold text-foreground">
-              Real-World Enterprise Scenario
+              Practical Enterprise Example
             </h2>
           </div>
           <Card className="p-6 md:p-8 bg-surface-1 border-border">
@@ -110,35 +141,53 @@ export function FlashcardViewer({
         </section>
       )}
 
-      {/* 6. MDX Content Body (if rendered directly via children) */}
-      {children && (
-        <div className="mb-12 prose prose-invert prose-lg max-w-none prose-headings:font-bold prose-headings:text-foreground prose-a:text-accent hover:prose-a:text-accent/80 prose-code:text-foreground prose-code:bg-surface-2 prose-pre:bg-surface-0 prose-pre:border prose-pre:border-border animate-slide-up">
-          {children}
-        </div>
-      )}
+      {/* 5. Architecture Blueprint */}
+      <div id="diagram" className="scroll-mt-28">
+        <ArchitectureDiagramPlaceholder diagram={card.diagram} title={card.title} />
+      </div>
 
-      {/* 7. Interview Question & Model Answer */}
-      {card.interviewQuestion && (
-        <div id="interview-qa" className="scroll-mt-28">
-          <InterviewQuestionCard interviewQuestion={card.interviewQuestion} />
-        </div>
-      )}
+      {/* 6. Best Practices */}
+      <BestPracticesCard bestPractices={card.bestPractices} />
 
-      {/* 8. Key Takeaways */}
+      {/* 7. Common Mistakes */}
+      <CommonMistakesCard commonMistakes={card.commonMistakes} />
+
+      {/* 8. Performance Considerations */}
+      <PerformanceTipsCard performanceTips={card.performanceTips} />
+
+      {/* 9. Interview Preparation (3-tiered Q&A) */}
+      <div id="interview-qa" className="scroll-mt-28">
+        <InterviewQuestionCard 
+          interviewQuestions={card.interviewQuestions} 
+          interviewQuestion={card.interviewQuestion} 
+        />
+      </div>
+
+      {/* 10. Key Takeaways */}
       {card.keyTakeaways && card.keyTakeaways.length > 0 && (
         <div id="takeaways" className="scroll-mt-28">
           <KeyTakeawaysCard keyTakeaways={card.keyTakeaways} />
         </div>
       )}
 
-      {/* 9. Related Concepts */}
+      {/* 11. Related Concepts */}
       {card.relatedConcepts && card.relatedConcepts.length > 0 && (
         <div id="related" className="scroll-mt-28">
           <RelatedConcepts concepts={card.relatedConcepts} />
         </div>
       )}
 
-      {/* 10. Previous / Next Navigation */}
+      {/* 12. References */}
+      <ReferencesCard references={card.references} />
+
+      {/* MDX Content Body (if rendered directly via children) */}
+      {children && (
+        <div className="mb-12 prose prose-invert prose-lg max-w-none prose-headings:font-bold prose-headings:text-foreground prose-a:text-accent hover:prose-a:text-accent/80 prose-code:text-foreground prose-code:bg-surface-2 prose-pre:bg-surface-0 prose-pre:border prose-pre:border-border animate-slide-up">
+          {children}
+        </div>
+      )}
+
+      {/* Previous / Next Navigation */}
       <FlashcardPagination previousCard={previousCard} nextCard={nextCard} />
     </article>
   );

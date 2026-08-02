@@ -1,0 +1,158 @@
+---
+title: "String Manipulation & Pattern Matching: LIKE, REGEXP, SUBSTRING, TRIM"
+category: "sql"
+subcategory: "Scalar Functions & Data Cleansing"
+difficulty: "beginner"
+tags: ["sql", "string-manipulation", "regex", "like", "substring", "trim", "data-cleansing"]
+definition: "String Manipulation and Pattern Matching functions (`LIKE`, `ILIKE`, `REGEXP_LIKE`, `SUBSTRING`, `TRIM`, `SPLIT_PART`, `REPLACE`) represent scalar SQL expressions used to parse, transform, scrub, and match text attributes in relational databases and data lakehouses. **Pattern Matching** searches text using simple wildcards (`%` for multi-character sequences, `_` for single characters in `LIKE`) or full Regular Expressions (`REGEXP_LIKE`) to validate structured formats (emails, phone numbers, UUIDs). **String Manipulation** cleanses raw ingested text by stripping leading/trailing whitespace (`TRIM`), standardizing casing (`LOWER`, `UPPER`), splitting strings into tokens (`SPLIT_PART`), and extracting sub-sequences (`SUBSTRING`). These scalar functions exist because raw data ingested into staging tables contains inconsistent capitalization, extra whitespace, and embedded key-value strings. Data engineers combine string functions during Silver-layer ETL cleansing to standardize text attributes before downstream grouping or joining. Mechanically, string functions execute on the CPU per projected row. The primary advantage of string functions is rich text cleansing directly within SQL; the primary limitation is that wrapping indexed text columns in scalar functions (e.g. `WHERE LOWER(email) = 'x'`) makes predicates non-SARGable, invalidating B-Tree index seeks."
+whyItMatters: "String cleansing functions standardize messy operational inputs and enforce text data quality across ETL pipelines."
+whyItMattersBullets:
+  - "Business Value: Standardizes customer contact attributes (emails, phone numbers) for accurate enterprise entity resolution."
+  - "Performance Impact: Expression indexes allow string functions (`LOWER(email)`) to execute via sub-millisecond B-Tree seeks."
+  - "Scalability: Cleanses millions of raw log text records in parallel during distributed lakehouse ingestion."
+  - "Maintainability: Centralizes text parsing and regex validation logic within dbt transformation models."
+  - "Enterprise Use Cases: Extracting email domain names, parsing SKU product codes, scrubbing whitespace, PII string masking."
+syntax:
+  language: "sql"
+  filename: "string_manipulation_demo.sql"
+  code: |
+    -- 1. Standardizing Strings & Extracting Email Domains (PostgreSQL / ANSI SQL)
+    SELECT 
+        customer_id,
+        LOWER(TRIM(email)) AS clean_email,                          -- Scrub whitespace & standardize casing
+        SPLIT_PART(LOWER(email), '@', 2) AS email_domain,           -- Extract domain token after '@'
+        SUBSTRING(phone_number FROM 1 FOR 3) AS area_code           -- Extract first 3 characters
+    FROM enterprise_crm.raw_leads
+    WHERE email LIKE '%@gmail.com';                                 -- Wildcard matching (% = multi-char)
+
+    -- 2. Regex Validation in PostgreSQL / Snowflake (Validating UUID Format)
+    SELECT user_id, registration_code
+    FROM enterprise_crm.user_registrations
+    WHERE REGEXP_LIKE(registration_code, '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
+  explanation: "Exhibits string cleansing (TRIM, LOWER, SPLIT_PART, SUBSTRING) and regex pattern matching."
+realWorldExample: |
+  Industry: Healthcare & Patient Entity Resolution.
+  Business Problem: A hospital network merged data from 3 clinics. Raw patient entries contained messy whitespace (`" john.doe@gmail.com "`), mixed casing (`"John.Doe@Gmail.com"`), and non-standardized phone numbers (`"555.123.4567"` vs `"(555) 123-4567"`), resulting in 30% duplicate patient records in analytics.
+  Technical Solution: Data engineers built a Silver-layer dbt model applying `LOWER(TRIM(email))` and regex phone digit extraction (`REGEXP_REPLACE(phone, '[^0-9]', '')`). Standardizing string attributes enabled 100% accurate patient entity resolution and deduplication.
+diagram:
+  type: "mermaid"
+  caption: "Raw String Ingestion to Cleansed Projection: Scalar string functions normalize text before indexing & joining."
+  mermaid: |
+    graph TD
+        subgraph Raw_Input["Raw Messy Text Ingestion"]
+            R["  John.Doe@Gmail.COM  "]
+        end
+
+        subgraph Scalar_Pipeline["SQL Scalar String Pipeline"]
+            T["TRIM: Remove Outer Spaces"]
+            L["LOWER: Standardize Casing"]
+            S["SPLIT_PART: Extract Domain ('gmail.com')"]
+            R --> T --> L --> S
+        end
+
+        subgraph Cleansed_Output["Cleansed Silver Layer"]
+            O["john.doe@gmail.com | domain: gmail.com"]
+        end
+
+        S --> O
+
+        style Raw_Input fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+        style Scalar_Pipeline fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
+        style Cleansed_Output fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
+bestPractices:
+  - "✔ Always use `LOWER(TRIM(string_column))` when matching user-entered text strings to avoid case and whitespace mismatch bugs."
+  - "✔ Use `SPLIT_PART(string, delimiter, index)` instead of complex nested `SUBSTRING`/`POSITION` combinations for clean token extraction."
+  - "✔ Create Expression Indexes (e.g. `CREATE INDEX ON customers (LOWER(email))`) if string scalar functions MUST be evaluated in `WHERE` predicates."
+  - "✔ Prefer native string functions (`LIKE`, `STARTSWITH`) over Heavy Regex (`REGEXP_LIKE`) for simple prefix checks to save CPU cycles."
+  - "✔ Use `REPLACE(string, from_text, to_text)` to scrub unwanted special characters or HTML tags."
+commonMistakes:
+  - mistake: "Wrapping indexed text columns in scalar string functions inside WHERE predicates without an Expression Index."
+    whyIncorrect: "Writing `WHERE LOWER(email) = 'user@test.com'` makes the predicate non-SARGable, forcing a slow Full Table Scan."
+  - mistake: "Using `LIKE '%keyword%'` with a leading wildcard when searching large indexed text columns."
+    whyIncorrect: "A leading wildcard (`%keyword`) prevents B-Tree index traversal, forcing a full table scan over millions of rows."
+  - mistake: "Assuming `SUBSTRING` index positions are identical across all programming languages."
+    whyIncorrect: "SQL string indexing is 1-based (starts at index 1), whereas procedural languages (Python, JS) use 0-based indexing."
+  - mistake: "Using complex Regex expressions for simple string concatenation or prefix matching."
+    whyIncorrect: "Regex compilation incurs high CPU overhead compared to lightweight native functions like `CONCAT` or `LIKE 'abc%'`."
+performanceTips:
+  - "Prefix wildcard searches (`LIKE 'smith%'`) utilize B-Tree index range scans; suffix/infix searches (`LIKE '%smith%'`) force full table scans."
+  - "PostgreSQL `ILIKE` performs case-insensitive pattern matching; pair it with a `pg_trgm` trigram GIN index for fast fuzzy searches."
+  - "In Snowflake and DuckDB, string functions are vectorized, processing arrays of 1,024 text values per CPU SIMD instruction."
+  - "Use `CONCAT_WS(separator, str1, str2)` to concatenate strings while automatically handling `NULL` values cleanly."
+interviewQuestions:
+  - level: "Beginner"
+    question: "What is the difference between `LIKE '%abc'` and `LIKE 'abc%'` in terms of database B-Tree index usage?"
+    whyInterviewersAsk: "Tests knowledge of SARGability, Left-Prefix B-Tree index matching, and string search performance."
+    answer: |
+      The difference comes down to whether the B-Tree index can navigate its sorted tree structure.
+
+      - **`LIKE 'abc%'` (Trailing Wildcard)**: Is **SARGable** and **uses B-Tree indexes**. Because the starting characters (`abc`) are known, the database engine executes a fast **B-Tree Index Range Scan**. It navigates directly to the first key starting with `abc` and reads only matching entries, ignoring the rest of the table.
+      - **`LIKE '%abc'` (Leading Wildcard)**: Is **NOT SARGable** and **cannot use standard B-Tree indexes**. Because the starting characters are unknown (indicated by `%`), the engine cannot use the sorted B-Tree index to narrow down keys. It has no choice but to perform a slow **Full Table Scan**, evaluating the string condition on every single row in the table.
+
+      Rule of thumb: If you need fast leading-wildcard or fuzzy text searching, standard B-Tree indexes won't work—you need PostgreSQL Trigram (GIN) indexes or a dedicated search cluster like OpenSearch.
+    candidateMistakes: "Claiming both LIKE 'abc%' and LIKE '%abc' use standard B-Tree indexes equally."
+    followUpQuestions:
+      - "What is a Trigram (GIN) index in PostgreSQL?"
+      - "How does ILIKE differ from LIKE in PostgreSQL?"
+    tips: "Explain: Trailing wildcard (`abc%`) uses B-Tree index seek. Leading wildcard (`%abc`) breaks B-Tree index, forcing full table scan."
+
+  - level: "Intermediate"
+    question: "Why does writing `WHERE LOWER(email) = 'john@gmail.com'` cause a Full Table Scan on an indexed `email` column, and how do you optimize it?"
+    whyInterviewersAsk: "Evaluates candidate deep knowledge of non-SARGable function wrapping on indexed columns and Expression Indexes."
+    answer: |
+      This happens because wrapping an indexed column in a scalar function makes the filter **non-SARGable** (Search Argument Able).
+
+      A standard B-Tree index stores raw, un-transformed data values (e.g. `"John@Gmail.com"`).
+
+      When you write `WHERE LOWER(email) = 'john@gmail.com'`, the database engine cannot predict the output of `LOWER()` without running that function on every row. It cannot use the index to jump directly to `'john@gmail.com'`, so it drops back to a slow **Full Table Scan**, evaluating `LOWER()` on 10 million rows.
+
+      Here is how I optimize it:
+
+      **Option 1: Expression Index (Recommended)**
+      Create an index specifically on the scalar expression:
+      ```sql
+      CREATE INDEX idx_customers_lower_email 
+      ON enterprise_crm.customers (LOWER(email));
+      ```
+      Now, the B-Tree index pre-computes and stores the lowercase values. The query engine executes a sub-millisecond B-Tree Index Seek!
+
+      **Option 2: Cleanse Data at Ingestion (ETL Best Practice)**
+      Cleanse and lower-case text columns during Silver-layer ingestion so raw stored values are already lowercase. Then write clean SARGable queries: `WHERE email = 'john@gmail.com'`.
+    candidateMistakes: "Believing standard B-Tree indexes automatically apply scalar functions at runtime during index seeks."
+    followUpQuestions:
+      - "What is an Expression Index?"
+      - "What is the write overhead of maintaining Expression Indexes?"
+    tips: "Detail: 1) Wrapping column in function (`LOWER(col)`) breaks B-Tree index seek (non-SARGable). 2) Fix: Create Expression Index (`CREATE INDEX ON table (LOWER(col))`)."
+
+  - level: "Senior"
+    question: "Scenario: A high-traffic social network database stores 500 million user posts. Users perform real-time text searches for hashtags and user mentions (e.g. `#tech`, `@john`). Standard `LIKE` queries are causing 100% CPU utilization. Design a high-performance text search architecture."
+    whyInterviewersAsk: "Tests senior data architect leadership in choosing full-text search strategies, PostgreSQL TSVECTOR/GIN indexing, and search engine offloading."
+    answer: |
+      When a database handles millions of text searches using `LIKE '%#tech%'`, it executes CPU-bound Full Table Scans that quickly exhaust server resources.
+
+      Here is how I architect a scalable text search solution:
+
+      **Approach A: Native Inverted Indexing (PostgreSQL TSVECTOR + GIN)**
+      For database-centric systems (< 1 billion rows):
+      1. Pre-compute a `TSVECTOR` lexeme column during ingestion.
+      2. Build a **GIN (Generalized Inverted Index)** on the lexeme column:
+         ```sql
+         ALTER TABLE posts ADD COLUMN text_tokens tsvector 
+             GENERATED ALWAYS AS (to_tsvector('english', post_text)) STORED;
+         CREATE INDEX idx_posts_gin ON posts USING GIN (text_tokens);
+         ```
+      3. Execute searches using full-text operators: `WHERE text_tokens @@ to_tsquery('tech')`. GIN inverted indexes search text in milliseconds!
+
+      **Approach B: Dedicated Search Cluster Offloading (OpenSearch / Elasticsearch)**
+      For petabyte-scale multi-attribute search across 500M+ posts:
+      - Asynchronously stream post creations and edits from PostgreSQL WAL logs to **OpenSearch** via Change Data Capture (Debezium + Kafka).
+      - Offload all user search traffic from the transactional database to OpenSearch.
+      - OpenSearch inverted indexes execute complex fuzzy text searches and hashtag aggregations in sub-20ms latency.
+
+      Replacing `LIKE '%#tech%'` full table scans with GIN inverted indexes or OpenSearch offloading drops database CPU utilization from 100% to under 5% while delivering sub-10ms response times.
+    candidateMistakes: "Suggesting adding more CPU cores to speed up `LIKE '%keyword%'` full table scans."
+    followUpQuestions:
+      - "How does a GIN (Generalized Inverted Index) differ from a B-Tree index?"
+      - "What is a lexeme in Full-Text Search?"
+    tips: "Structure around: 1) Explain why LIKE %tag% fails (full table scan) -> 2) Postgres solution: Pre-compute TSVECTOR + GIN Inverted Index -> 3) Scale-out solution: Offload search to OpenSearch via CDC."
+---

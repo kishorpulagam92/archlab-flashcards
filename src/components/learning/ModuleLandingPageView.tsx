@@ -79,7 +79,19 @@ export function ModuleLandingPageView({
                   {module.lessons.length} Lessons in this Module
                 </h2>
               </div>
-              <span className="text-xs text-faint">Study sequentially for optimal retention</span>
+
+              {/* Continue Learning CTA */}
+              {(() => {
+                const firstUnfinished = module.lessons.find((l) => !isLessonCompleted(l.slug)) || module.lessons[0];
+                return (
+                  <Link href={`/${learningPath.technologySlug}/${module.slug}/${firstUnfinished?.slug}`}>
+                    <Button size="sm" className="gap-2 font-semibold shadow-glow">
+                      <span>{module.lessons.some((l) => isLessonCompleted(l.slug)) ? 'Continue Learning' : 'Start Module'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Button>
+                  </Link>
+                );
+              })()}
             </div>
 
             <div className="space-y-4">

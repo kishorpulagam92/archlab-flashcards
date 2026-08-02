@@ -31,7 +31,9 @@ export function Breadcrumbs({ items, className }: BreadcrumbsProps) {
                 {item.label}
               </Link>
             ) : (
-              <span className="text-foreground font-medium line-clamp-1">{item.label}</span>
+              <span className="text-foreground font-medium line-clamp-1" aria-current="page">
+                {item.label}
+              </span>
             )}
           </div>
         );

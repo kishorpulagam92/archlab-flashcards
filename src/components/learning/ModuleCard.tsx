@@ -107,7 +107,7 @@ export function ModuleCard({
             href={moduleHref}
             className="px-4 py-2 rounded-xl bg-accent text-white font-medium text-xs hover:bg-accent-hover transition-colors flex items-center gap-1.5 shadow-sm"
           >
-            <span>View Module</span>
+            <span>{completedLessonsCount > 0 ? 'Continue Learning' : 'Start Module'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>

@@ -30,8 +30,15 @@ export function LearningProgress({
         <span className="font-mono text-accent font-bold">{percentage}%</span>
       </div>
 
-      {/* Progress track */}
-      <div className="w-full h-2 rounded-full bg-surface-2 overflow-hidden">
+      {/* Accessible Progress Track */}
+      <div
+        className="w-full h-2 rounded-full bg-surface-2 overflow-hidden"
+        role="progressbar"
+        aria-label={label}
+        aria-valuenow={percentage}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
         <div
           className="h-full bg-gradient-to-r from-accent to-accent-hover transition-all duration-500 rounded-full"
           style={{ width: `${percentage}%` }}

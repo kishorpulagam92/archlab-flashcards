@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { LessonPageView } from '@/components/learning/LessonPageView';
 import { getLearningPath, getLessonBySlug, learningPathsRegistry } from '@/config/learningPaths';
 import { getFlashcardContent } from '@/lib/content';
+import { siteConfig } from '@/config/site';
 
 interface LessonPageProps {
   params: Promise<{
@@ -33,9 +34,38 @@ export async function generateMetadata({ params }: LessonPageProps): Promise<Met
   const result = getLessonBySlug(tech, moduleSlug, lessonSlug);
   if (!result) return {};
 
+  const { module, lesson } = result;
+  const canonicalUrl = `${siteConfig.url}/${tech}/${moduleSlug}/${lessonSlug}`;
+  const title = `${lesson.title} | Module ${module.number}: ${module.title}`;
+  const description = `${lesson.briefDescription} Master enterprise ${tech.toUpperCase()} concepts, physical execution order, memory optimization, and interview questions.`;
+
   return {
-    title: `${result.lesson.title} | ${result.module.title}`,
-    description: result.lesson.briefDescription,
+    title,
+    description,
+    alternates: {
+      canonical: canonicalUrl,
+    },
+    openGraph: {
+      title,
+      description,
+      url: canonicalUrl,
+      type: 'article',
+      siteName: siteConfig.name,
+      images: [
+        {
+          url: `${siteConfig.url}/images/og-default.png`,
+          width: 1200,
+          height: 630,
+          alt: lesson.title,
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images: [`${siteConfig.url}/images/og-default.png`],
+    },
   };
 }
 

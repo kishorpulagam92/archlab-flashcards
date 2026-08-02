@@ -9,6 +9,7 @@ import { LessonHero } from './LessonHero';
 import { FlashcardViewer } from '@/components/flashcard/FlashcardViewer';
 import { LearningPath, LearningModule, LearningLesson } from '@/types/learningPath';
 import { Flashcard } from '@/types';
+import { siteConfig } from '@/config/site';
 
 export interface LessonPageViewProps {
   learningPath: LearningPath;
@@ -56,8 +57,98 @@ export function LessonPageView({
     }
   };
 
+  const lessonUrl = `${siteConfig.url}/${learningPath.technologySlug}/${module.slug}/${lesson.slug}`;
+  const moduleUrl = `${siteConfig.url}/${learningPath.technologySlug}/${module.slug}`;
+  const techUrl = `${siteConfig.url}/${learningPath.technologySlug}`;
+
+  // 1. Breadcrumb JSON-LD Schema
+  const breadcrumbSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      {
+        '@type': 'ListItem',
+        position: 1,
+        name: 'Home',
+        item: siteConfig.url,
+      },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: learningPath.technologyName,
+        item: techUrl,
+      },
+      {
+        '@type': 'ListItem',
+        position: 3,
+        name: `Module ${module.number}: ${module.title}`,
+        item: moduleUrl,
+      },
+      {
+        '@type': 'ListItem',
+        position: 4,
+        name: lesson.title,
+        item: lessonUrl,
+      },
+    ],
+  };
+
+  // 2. TechArticle JSON-LD Schema
+  const techArticleSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'TechArticle',
+    mainEntityOfPage: {
+      '@type': 'WebPage',
+      '@id': lessonUrl,
+    },
+    headline: lesson.title,
+    description: lesson.briefDescription,
+    proficiencyLevel: lesson.difficulty,
+    dependencies: lesson.prerequisites.join(', '),
+    articleSection: module.title,
+    publisher: {
+      '@type': 'Organization',
+      name: siteConfig.name,
+      url: siteConfig.url,
+    },
+    author: {
+      '@type': 'Organization',
+      name: 'ArchLab Engineering Team',
+    },
+  };
+
+  // 3. LearningResource JSON-LD Schema
+  const learningResourceSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'LearningResource',
+    name: lesson.title,
+    description: lesson.briefDescription,
+    learningResourceType: 'Lesson',
+    educationalLevel: lesson.difficulty,
+    timeRequired: `PT${parseInt(lesson.learningTime, 10) || 15}M`,
+    isPartOf: {
+      '@type': 'Course',
+      name: `${learningPath.technologyName} — ${module.title}`,
+      url: moduleUrl,
+    },
+  };
+
   return (
     <Container className="py-8 animate-fade-in">
+      {/* Embedded JSON-LD Microdata Schemas */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(techArticleSchema) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(learningResourceSchema) }}
+      />
+
       <div className="flex flex-col lg:flex-row gap-8 items-start">
         {/* Left Progress Sidebar */}
         <ProgressSidebar

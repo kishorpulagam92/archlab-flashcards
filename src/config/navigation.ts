@@ -16,14 +16,14 @@ export const mainNav: NavItem[] = [
     href: '/',
   },
   {
-    title: 'Browse Flashcards',
-    href: '/browse',
-    description: 'Browse all data engineering and AI flashcards',
-  },
-  {
     title: 'SQL Course',
     href: '/sql',
     description: 'Structured 10-module SQL Learning Path for Data Engineers',
+  },
+  {
+    title: 'Browse Lessons',
+    href: '/browse',
+    description: 'Browse all data engineering and AI flashcards & lessons',
   },
   {
     title: 'Categories',
@@ -44,20 +44,24 @@ export const mainNav: NavItem[] = [
 
 export const footerNav: NavItem[] = [
   {
-    title: 'About',
-    href: '/about',
+    title: 'Roadmap',
+    href: '/roadmap',
+  },
+  {
+    title: 'GitHub',
+    href: 'https://github.com/kishorpulagam92/archlab-flashcards',
+    external: true,
   },
   {
     title: 'Contribute',
     href: '/contribute',
   },
   {
-    title: 'Privacy',
-    href: '/privacy',
+    title: 'About',
+    href: '/about',
   },
   {
-    title: 'GitHub',
-    href: 'https://github.com/archlab/flashcards',
-    external: true,
+    title: 'Contact',
+    href: '/contact',
   },
 ];

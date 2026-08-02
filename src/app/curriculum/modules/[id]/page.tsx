@@ -1,8 +1,9 @@
 import { Metadata } from 'next';
-import { notFound } from 'next';
+import { notFound, redirect } from 'next/navigation';
 import { Container } from '@/components/layout/Container';
 import { ModuleDetailView } from '@/components/curriculum/ModuleDetailView';
 import { sqlCurriculum } from '@/config/curriculum';
+import { sqlLearningPath } from '@/config/learningPaths';
 
 interface ModulePageProps {
   params: Promise<{
@@ -36,6 +37,12 @@ export async function generateMetadata({ params }: ModulePageProps): Promise<Met
 export default async function ModulePage({ params }: ModulePageProps) {
   const { id } = await params;
   const moduleNumber = parseInt(id, 10);
+  const targetModule = sqlLearningPath.modules.find((m) => m.number === moduleNumber);
+
+  if (targetModule) {
+    redirect(`/sql/${targetModule.slug}`);
+  }
+
   const module = sqlCurriculum.find((m) => m.number === moduleNumber);
 
   if (!module) {

@@ -21,6 +21,11 @@ export const mainNav: NavItem[] = [
     description: 'Browse all data engineering and AI flashcards',
   },
   {
+    title: 'SQL Course',
+    href: '/sql',
+    description: 'Structured 10-module SQL Learning Path for Data Engineers',
+  },
+  {
     title: 'Categories',
     href: '/categories',
     description: 'Explore flashcards organized by technical domain',

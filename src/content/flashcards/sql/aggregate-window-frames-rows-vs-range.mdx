@@ -38,7 +38,7 @@ syntax:
         ) AS cumulative_running_total
     FROM enterprise_sales.daily_sales;
   explanation: "Demonstrates physical ROWS frame for 7-row moving average and logical RANGE frame for cumulative running totals."
-realWorldExample: "Industry: FinTech & Quantitative Trading. Problem: We were calculating 30-day moving averages across 50 million stock tick records. Engineers used a standard OVER (PARTITION BY symbol ORDER BY trade_date) clause, relying on the implicit default frame. This triggered a logical RANGE evaluation that forced the engine to constantly compare dates, causing the query to hang for 45 minutes and spill 80 GB of intermediate state to disk. Solution: We explicitly added ROWS BETWEEN 29 PRECEDING AND CURRENT ROW to the window definition. This tiny change told the query planner to stop evaluating logical date values and instead just use fixed physical memory offsets. By dropping the expensive logical comparisons, execution time plummeted from 45 minutes to 1.2 minutes with zero disk spill."
+realWorldExample: "On a recent project in the fintech & quantitative trading space, We were calculating 30-day moving averages across 50 million stock tick records. Engineers used a standard OVER (PARTITION BY symbol ORDER BY trade_date) clause, relying on the implicit default frame. This triggered a logical RANGE evaluation that forced the engine to constantly compare dates, causing the query to hang for 45 minutes and spill 80 GB of intermediate state to disk. To resolve this, we explicitly added ROWS BETWEEN 29 PRECEDING AND CURRENT ROW to the window definition. This tiny change told the execution planner to stop evaluating logical date values and instead just use fixed physical memory offsets. By dropping the expensive logical comparisons, execution time plummeted from 45 minutes to 1.2 minutes with zero disk spill."
 diagram:
   type: "mermaid"
   caption: "ROWS specifies physical row position offsets, while RANGE specifies logical value range boundaries."
@@ -66,11 +66,11 @@ diagram:
         style RANGE_Specification fill:#1e1b4b,stroke:#6366f1,stroke-width:2px,color:#f8fafc
         style ROWS_FRAME fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
 bestPractices:
-  - "✔ Default to ROWS frame bounds whenever physical row count offsets are sufficient for performance."
-  - "✔ Use RANGE when evaluating true calendar time intervals (e.g. RANGE BETWEEN INTERVAL 7 DAYS PRECEDING AND CURRENT ROW)."
-  - "✔ Always specify explicit frame bounds rather than relying on implicit defaults in production queries."
-  - "✔ Use UNBOUNDED PRECEDING for cumulative running totals from partition start."
-  - "✔ Ensure the column in ORDER BY is non-null when using RANGE frames."
+  - "Default to ROWS frame bounds whenever physical row count offsets are sufficient for performance."
+  - "Use RANGE when evaluating true calendar time intervals (e.g. RANGE BETWEEN INTERVAL 7 DAYS PRECEDING AND CURRENT ROW)."
+  - "Always specify explicit frame bounds rather than relying on implicit defaults in production queries."
+  - "Use UNBOUNDED PRECEDING for cumulative running totals from partition start."
+  - "Ensure the column in ORDER BY is non-null when using RANGE frames."
 commonMistakes:
   - mistake: "Not realizing that ORDER BY inside OVER() activates an implicit default RANGE frame."
     whyIncorrect: "Omitting frame specification defaults to RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, which evaluates logical range ties rather than physical rows."
@@ -90,48 +90,35 @@ interviewQuestions:
     question: "What is the difference between ROWS and RANGE in SQL window frame specifications?"
     whyInterviewersAsk: "Tests fundamental knowledge of window frame mechanics, physical row offsets, and logical value bounds."
     answer: |
-      The most common trap you will run into with window functions is not realizing they have different default behaviors depending on your syntax. The difference between ROWS and RANGE boils down to physical versus logical counting.
+      The most common trap you will run into with window functions is not realizing they have different default behaviors depending on your syntax. The difference between ROWS and RANGE boils down to physical versus logical counting.       When you use ROWS, you are telling the database to look at physical offsets in memory. If you specify ROWS BETWEEN 2 PRECEDING AND CURRENT ROW, the engine blindly counts back exactly two rows. It doesn't care if the dates match or if the values are duplicates; it just grabs the three physical rows and computes your aggregate. It's incredibly fast because it's just moving memory pointers.       RANGE works completely differently. Instead of physical positions, RANGE looks at the logical values in your ORDER BY column. If you ask for 7 preceding units, it evaluates the data to find everything that falls within that logical boundary. The danger here is how it handles ties. If three rows share the exact same timestamp, RANGE treats them as a single logical block, evaluating them all together at once.       This is why the implicit default is so dangerous. If you write an ORDER BY inside your OVER clause without specifying a frame, the database quietly applies RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW. If you don't understand that distinction, your running totals and averages will behave very strangely whenever duplicate keys exist in your data.
 
-      When you use ROWS, you are telling the database to look at physical offsets in memory. If you specify ROWS BETWEEN 2 PRECEDING AND CURRENT ROW, the engine blindly counts back exactly two rows. It doesn't care if the dates match or if the values are duplicates; it just grabs the three physical rows and computes your aggregate. It's incredibly fast because it's just moving memory pointers.
-
-      RANGE works completely differently. Instead of physical positions, RANGE looks at the logical values in your ORDER BY column. If you ask for 7 preceding units, it evaluates the data to find everything that falls within that logical boundary. The danger here is how it handles ties. If three rows share the exact same timestamp, RANGE treats them as a single logical block, evaluating them all together at once.
-
-      This is why the implicit default is so dangerous. If you write an ORDER BY inside your OVER clause without specifying a frame, the database quietly applies RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW. If you don't understand that distinction, your running totals and averages will behave very strangely whenever duplicate keys exist in your data.
     candidateMistakes: "Claiming ROWS and RANGE are synonyms, or failing to explain tie handling in RANGE."
     followUpQuestions:
       - "What is the default window frame when ORDER BY is present inside OVER()?"
       - "How do you write a cumulative running total from the start of a partition?"
-    tips: "Explain: ROWS = Physical row count offset (fast); RANGE = Logical value comparison (handles duplicate date ties)."
+    tips: "Insight: Explain: ROWS = Physical row count offset (fast); RANGE = Logical value comparison (handles duplicate date ties)."
 
   - level: "Intermediate"
     question: "What is the implicit default window frame when ORDER BY is included in OVER(), and how does it affect running totals when duplicate sort keys exist?"
     whyInterviewersAsk: "Evaluates candidate deep understanding of implicit ANSI SQL frame defaults and tie-value cumulative aggregate pitfalls."
     answer: |
-      The implicit default frame is one of the most reliable ways to break a cumulative running total when working with real-world data. If you write an aggregation like SUM(amount) OVER (ORDER BY order_date) and stop there, ANSI SQL automatically applies an implicit frame of RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW.
+      The implicit default frame is one of the most reliable ways to break a cumulative running total when working with real-world data. If you write an aggregation like SUM(amount) OVER (ORDER BY order_date) and stop there, ANSI SQL automatically applies an implicit frame of RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW.       Because it defaults to RANGE rather than ROWS, the database evaluates logical values instead of physical rows. This creates a massive trap when your sort key has duplicate values. Let's walk through it numerically. Imagine you are processing order transactions and five different orders happen on '2026-01-15'. You want to see the cumulative total increase step-by-step with each row.       Because the engine is using RANGE, it sees all five of those '2026-01-15' records as logically tied. Instead of calculating the total after the first order, then the second, and so on, it expands the evaluation frame to include all five rows simultaneously. It sums them all up and applies the exact same final cumulative total to every single one of those five rows. Your step-by-step running total is ruined.       To fix this and get true incremental steps regardless of duplicate dates, you must override the default by explicitly declaring ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW. This forces the engine to ignore logical ties and evaluate each row physically, one by one.
 
-      Because it defaults to RANGE rather than ROWS, the database evaluates logical values instead of physical rows. This creates a massive trap when your sort key has duplicate values. Let's walk through it numerically. Imagine you are processing order transactions and five different orders happen on '2026-01-15'. You want to see the cumulative total increase step-by-step with each row.
-
-      Because the engine is using RANGE, it sees all five of those '2026-01-15' records as logically tied. Instead of calculating the total after the first order, then the second, and so on, it expands the evaluation frame to include all five rows simultaneously. It sums them all up and applies the exact same final cumulative total to every single one of those five rows. Your step-by-step running total is ruined.
-
-      To fix this and get true incremental steps regardless of duplicate dates, you must override the default by explicitly declaring ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW. This forces the engine to ignore logical ties and evaluate each row physically, one by one.
     candidateMistakes: "Not knowing that RANGE treats duplicate ORDER BY keys as a single tied block."
     followUpQuestions:
       - "Why does ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW fix duplicate date running totals?"
       - "How does explicit ROWS frame specification improve Spark SQL execution speed?"
-    tips: "Explain default: RANGE UNBOUNDED PRECEDING AND CURRENT ROW. Traps duplicate keys by jumping cumulative total to same end value for all ties."
+    tips: "default: RANGE UNBOUNDED PRECEDING AND CURRENT ROW. Traps duplicate keys by jumping cumulative total to same end value for all ties."
 
   - level: "Senior"
     question: "Scenario: A 500-million row financial ledger query computing 30-day rolling volatility is hanging in Spark SQL due to RANGE frame memory evaluation. How do you optimize it?"
     whyInterviewersAsk: "Tests senior engineering performance diagnosis, physical execution tree analysis, and converting logical RANGE frames into high-performance physical ROWS or pre-aggregated date matrices."
     answer: |
-      When you see a query hanging and spilling massive amounts of state to disk like that, your first instinct should be to check the window frames. Running a logical RANGE frame across 500 million un-indexed rows means the engine is forced to perform constant value comparisons across huge memory buffers. This prevents SIMD vectorization and quickly exhausts available memory.
+      When you see a query hanging and spilling massive amounts of state to disk like that, your first instinct should be to check the window frames. Running a logical RANGE frame across 500 million un-indexed rows means the engine is forced to perform constant value comparisons across huge memory buffers. This prevents SIMD vectorization and quickly exhausts available memory.       My first step in diagnosing this is to check the density of the underlying data. Does this financial ledger have a complete, unbroken date sequence with exactly one row per day? If the data is fully dense, applying a calendar-based RANGE is completely redundant. I would instantly convert the frame to ROWS BETWEEN 29 PRECEDING AND CURRENT ROW. By switching to ROWS, we replace those expensive logical comparisons with O(1) memory pointer offsets. The engine just slides down the partition physically, which is practically instantaneous.       If the data is sparse or has intraday ticks, we can't just blindly swap to ROWS because missing days would throw off a 30-row physical count. In that scenario, I would refactor the query to pre-aggregate the ticks into daily summaries first. By rolling up to a daily grain in a CTE, we guarantee a dense, single-row-per-day dataset. We can then safely apply the physical ROWS frame on the pre-aggregated data. This one-two punch of daily rollup followed by physical ROWS windowing is guaranteed to eliminate the disk spill and drop execution time from hours to minutes.
 
-      My first step in diagnosing this is to check the density of the underlying data. Does this financial ledger have a complete, unbroken date sequence with exactly one row per day? If the data is fully dense, applying a calendar-based RANGE is completely redundant. I would instantly convert the frame to ROWS BETWEEN 29 PRECEDING AND CURRENT ROW. By switching to ROWS, we replace those expensive logical comparisons with O(1) memory pointer offsets. The engine just slides down the partition physically, which is practically instantaneous.
-
-      If the data is sparse or has intraday ticks, we can't just blindly swap to ROWS because missing days would throw off a 30-row physical count. In that scenario, I would refactor the query to pre-aggregate the ticks into daily summaries first. By rolling up to a daily grain in a CTE, we guarantee a dense, single-row-per-day dataset. We can then safely apply the physical ROWS frame on the pre-aggregated data. This one-two punch of daily rollup followed by physical ROWS windowing is guaranteed to eliminate the disk spill and drop execution time from hours to minutes.
     candidateMistakes: "Attempting to fix memory issues solely by increasing cluster RAM without changing RANGE to ROWS or pre-aggregating."
     followUpQuestions:
       - "Why is ROWS execution fundamentally faster than RANGE in Spark Tungsten memory?"
       - "How do missing calendar dates affect the decision to convert RANGE 30 DAYS to ROWS 29 PRECEDING?"
-    tips: "Structure around: 1) Pre-aggregate to daily density -> 2) Convert RANGE to ROWS (O(1) memory pointers) -> 3) Scope partitions."
+    tips: "Insight: Structure around: 1) Pre-aggregate to daily density -> 2) Convert RANGE to ROWS (O(1) memory pointers) -> 3) Scope partitions."
 ---

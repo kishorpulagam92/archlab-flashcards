@@ -45,7 +45,7 @@ diagram:
 
         subgraph Quality_Gate["Automated Data Quality SQL Checks (Silver Gate)"]
             TEST1["Check Uniqueness (COUNT > 1)"]
-            TEST2["Check Non-Null Integrity"]
+            TEST2["Check Non-NULL Integrity"]
             TEST3["Check Value Domain (amount >= 0)"]
         end
 
@@ -86,32 +86,20 @@ interviewQuestions:
     question: "What are the four core types of Data Quality SQL Checks every data pipeline should enforce?"
     whyInterviewersAsk: "Tests fundamental knowledge of data testing, data governance, and pipeline reliability."
     answer: |
-      If you spend enough time building data pipelines, you quickly learn that upstream systems will inevitably break their implicit contracts. The four core types of data quality checks exist because engineers have been burned by these exact failures. 
-      
-      First, uniqueness checks verify that primary keys never duplicate. I have seen pipelines crash because a supposedly unique transaction ID arrived twice due to a network retry loop. 
-      
-      Second, non-null integrity checks ensure that critical fields actually contain data. A missing customer identifier or timestamp can completely derail downstream aggregate tables, so we explicitly assert that these mandatory attributes are never null. 
-      
-      Third, referential integrity checks confirm that relationships between tables make sense. If an order record references a customer ID that does not exist in our customer dimension table, that orphan record will vanish during an inner join or cause fan-out issues, so we validate those foreign keys. 
-      
-      Finally, value domain checks enforce basic physical and business realities. If a web form allows a user to enter a negative age, or an API returns an order amount less than zero, we want to catch that anomaly immediately before it skews our financial reporting. Enforcing these four checks creates a structural safety net.
+      If you spend enough time building data pipelines, you quickly learn that upstream systems will inevitably break their implicit contracts. The four core types of data quality checks exist because engineers have been burned by these exact failures.               First, uniqueness checks verify that primary keys never duplicate. I have seen pipelines crash because a supposedly unique transaction ID arrived twice due to a network retry loop.               Second, non-null integrity checks ensure that critical fields actually contain data. A missing customer identifier or timestamp can completely derail downstream aggregate tables, so we explicitly assert that these mandatory attributes are never null.               Third, referential integrity checks confirm that relationships between tables make sense. If an order record references a customer ID that does not exist in our customer dimension table, that orphan record will vanish during an inner join or cause fan-out issues, so we validate those foreign keys.               Finally, value domain checks enforce basic physical and business realities. If a web form allows a user to enter a negative age, or an API returns an order amount less than zero, we want to catch that anomaly immediately before it skews our financial reporting. Enforcing these four checks creates a structural safety net.
+
     candidateMistakes: "Focusing only on row count checks while ignoring uniqueness and referential integrity."
     followUpQuestions:
       - "How does dbt implement `not_null` and `unique` tests?"
       - "What is a Quarantine Table in data engineering?"
-    tips: "Explain the real-world purpose of Uniqueness, Non-Null, Referential Integrity, and Value Range checks."
+    tips: "Explain the real-world purpose of Uniqueness, Non-NULL, Referential Integrity, and Value Range checks."
 
   - level: "Intermediate"
     question: "How do dbt Data Tests work under the hood, and what happens when a test query returns rows?"
     whyInterviewersAsk: "Evaluates candidate technical proficiency with dbt data testing, test compilation mechanics, and CI/CD integration."
     answer: |
-      At its core, a testing framework like dbt relies on a very simple mechanical contract: a test is just a SQL SELECT statement that is designed to find rows that violate a specific rule. The goal is always to return zero rows. 
-      
-      When you define a test in your dbt project, whether it is a built-in test like unique or a custom SQL file, dbt compiles that definition into an executable query. For example, a uniqueness test compiles into a query that groups by the target column and filters for counts greater than one. 
-      
-      During the pipeline execution phase, the framework runs this compiled query against the target warehouse. If the query returns zero rows, the framework considers the test passed, meaning no violating data was found. However, if the query returns one or more rows, the framework marks the test as failed. It logs the number of failing rows and typically returns an error code. 
-      
-      This mechanism is incredibly powerful when integrated into a continuous delivery pipeline or an orchestrator like Airflow. A test returning failing rows can automatically halt downstream model execution, acting as a circuit breaker that prevents corrupted data from being promoted into production dashboards.
+      At its core, a testing framework like dbt relies on a very simple mechanical contract: a test is just a SQL SELECT statement that is designed to find rows that violate a specific rule. The goal is always to return zero rows.               When you define a test in your dbt project, whether it is a built-in test like unique or a custom SQL file, dbt compiles that definition into an executable query. For example, a uniqueness test compiles into a query that groups by the target column and filters for counts greater than one.               During the pipeline execution phase, the framework runs this compiled query against the target warehouse. If the query returns zero rows, the framework considers the test passed, meaning no violating data was found. However, if the query returns one or more rows, the framework marks the test as failed. It logs the number of failing rows and typically returns an error code.               This mechanism is incredibly powerful when integrated into a continuous delivery pipeline or an orchestrator like Airflow. A test returning failing rows can automatically halt downstream model execution, acting as a circuit breaker that prevents corrupted data from being promoted into production dashboards.
+
     candidateMistakes: "Thinking dbt tests return TRUE/FALSE boolean flags directly in SQL."
     followUpQuestions:
       - "What is the difference between `dbt test` severity `warn` vs `error`?"
@@ -122,11 +110,7 @@ interviewQuestions:
     question: "Scenario: An enterprise data lakehouse ingests 100 million real-time CDC records daily. Upstream source databases frequently emit malformed records. Halting the entire pipeline for 10 bad records causes SLA breaches, but letting bad records into Gold marts causes compliance failures. Design an automated Data Quality Quarantine Architecture."
     whyInterviewersAsk: "Tests senior data engineer leadership in designing Non-Blocking Pipeline Architectures, Dead-Letter / Quarantine Tables, and Data Governance alerting."
     answer: |
-      This is a classic architectural trade-off between data availability and data accuracy. If you implement a hard stop on the pipeline for a handful of malformed records, you will inevitably breach your service level agreements for the ninety-nine percent of data that is perfectly valid. Conversely, ignoring those ten bad records compromises the integrity of the financial ledgers. 
-      
-      The solution is a non-blocking quarantine architecture that evaluates data in the staging layer and dynamically routes it based on quality assertions. During the transformation phase, we can evaluate every incoming row and assign it a quality flag. Valid rows are immediately inserted into the silver mart, ensuring that downstream dashboards receive fresh, accurate data without interruption. Invalid rows are routed into a dedicated quarantine table for isolation.
-      
-      ```sql
+      This is a classic architectural trade-off between data availability and data accuracy. If you implement a hard stop on the pipeline for a handful of malformed records, you will inevitably breach your service level agreements for the ninety-nine percent of data that is perfectly valid. Conversely, ignoring those ten bad records compromises the integrity of the financial ledgers.               The solution is a non-blocking quarantine architecture that evaluates data in the staging layer and dynamically routes it based on quality assertions. During the transformation phase, we can evaluate every incoming row and assign it a quality flag. Valid rows are immediately inserted into the silver mart, ensuring that downstream dashboards receive fresh, accurate data without interruption. Invalid rows are routed into a dedicated quarantine table for isolation.              ```sql
       WITH ValidatedRows AS (
           SELECT *,
               CASE 
@@ -143,9 +127,8 @@ interviewQuestions:
       INSERT INTO silver.quarantine_transactions 
       SELECT *, CURRENT_TIMESTAMP() AS quarantined_at 
       FROM ValidatedRows WHERE quality_flag != 'VALID';
-      ```
-      
-      This architecture allows the pipeline to continue processing the vast majority of clean data. Meanwhile, we can configure an automated monitor on the quarantine table. If the volume of quarantined rows exceeds a specific threshold, we can trigger an alert for the data stewards to investigate the upstream source issue, remediate the data, and safely re-ingest it.
+      ```              This architecture allows the pipeline to continue processing the vast majority of clean data. Meanwhile, we can configure an automated monitor on the quarantine table. If the volume of quarantined rows exceeds a specific threshold, we can trigger an alert for the data stewards to investigate the upstream source issue, remediate the data, and safely re-ingest it.
+
     candidateMistakes: "Choosing between hard-halting everything vs silently swallowing bad data, ignoring the Quarantine Table architectural option."
     followUpQuestions:
       - "How do you handle schema evolution errors in Bronze tables?"

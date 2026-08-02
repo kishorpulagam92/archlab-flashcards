@@ -65,11 +65,11 @@ diagram:
         style GROUP_BY_Branch fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
         style Window_Branch fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#f8fafc
 bestPractices:
-  - "✔ Explicitly specify frame specifications (ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) when computing running totals."
-  - "✔ Use QUALIFY clauses (in Snowflake/Databricks) to filter window function results directly without wrapping in a subquery."
-  - "✔ Prefer DENSE_RANK() over RANK() when duplicate rank values should not create gaps in ranking sequences."
-  - "✔ Partition data on high-cardinality keys that fit comfortably in worker node memory buffers."
-  - "✔ Reuse window definitions across multiple functions using named WINDOW clauses (WINDOW w AS (PARTITION BY region ORDER BY created_at))."
+  - "Explicitly specify frame specifications (ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) when computing running totals."
+  - "Use QUALIFY clauses (in Snowflake/Databricks) to filter window function results directly without wrapping in a subquery."
+  - "Prefer DENSE_RANK() over RANK() when duplicate rank values should not create gaps in ranking sequences."
+  - "Partition data on high-cardinality keys that fit comfortably in worker node memory buffers."
+  - "Reuse window definitions across multiple functions using named WINDOW clauses (WINDOW w AS (PARTITION BY region ORDER BY created_at))."
 commonMistakes:
   - mistake: "Trying to filter window function outputs directly in the WHERE clause of the same query block."
     whyIncorrect: "SQL evaluation order processes WHERE clauses BEFORE window functions. Filtering window outputs requires a CTE, subquery, or QUALIFY clause."
@@ -89,13 +89,8 @@ interviewQuestions:
     question: "What is the primary difference in row output granularity between GROUP BY and Window Functions?"
     whyInterviewersAsk: "Tests if the candidate understands fundamental SQL aggregation mechanics and knows when to preserve row detail vs. collapse rows."
     answer: |
-      The core difference comes down to whether the database collapses your data. When you use a `GROUP BY`, you are explicitly telling the engine to compress multiple detail rows into a single summary row per group key. 
+      The core difference comes down to whether the database collapses your data. When you use a `GROUP BY`, you are explicitly telling the engine to compress multiple detail rows into a single summary row per group key.        If you have a table with 1,000 employee records spread across 5 departments, running `GROUP BY department` will return exactly 5 rows. You lose all visibility into individual employee names, IDs, and hire dates.        A Window Function, on the other hand, computes aggregations across a defined partition of rows but preserves every single original input row in the final result. If you use `AVG(salary) OVER (PARTITION BY department)` on that same 1,000-row table, the query returns all 1,000 employee rows. You still see every individual's salary and name, but the database simply appends a new column containing the department average next to it.        This distinction is critical in production analytics because window functions allow us to compare individual transaction records against group-level benchmarks—like finding employees who make more than their department average—without writing expensive self-joins.
 
-      If you have a table with 1,000 employee records spread across 5 departments, running `GROUP BY department` will return exactly 5 rows. You lose all visibility into individual employee names, IDs, and hire dates. 
-
-      A Window Function, on the other hand, computes aggregations across a defined partition of rows but preserves every single original input row in the final result. If you use `AVG(salary) OVER (PARTITION BY department)` on that same 1,000-row table, the query returns all 1,000 employee rows. You still see every individual's salary and name, but the database simply appends a new column containing the department average next to it. 
-
-      This distinction is critical in production analytics because window functions allow us to compare individual transaction records against group-level benchmarks—like finding employees who make more than their department average—without writing expensive self-joins.
     candidateMistakes: "Stating that window functions collapse rows, or failing to mention row count preservation."
     followUpQuestions:
       - "Can you use WHERE to filter a window function output directly?"
@@ -106,17 +101,8 @@ interviewQuestions:
     question: "Compare ROW_NUMBER(), RANK(), and DENSE_RANK(). How do they behave when handling duplicate order values?"
     whyInterviewersAsk: "Evaluates if the candidate can accurately handle ties in analytical ranking queries and understands ranking sequence gaps."
     answer: |
-      All three functions rank rows within a partition based on an `ORDER BY` clause, but their handling of duplicate values (ties) is completely different. 
+      All three functions rank rows within a partition based on an `ORDER BY` clause, but their handling of duplicate values (ties) is completely different.        Imagine we are grading a test and the scores are 100, 95, 95, and 90.        `ROW_NUMBER()` is entirely sequential. It assigns a unique integer to every row regardless of ties. Our scores would be ranked 1, 2, 3, 4. Because it forces a sequence, the result is non-deterministic for ties unless you add a secondary tie-breaker column in the `ORDER BY`.       `RANK()` assigns the same rank to identical values, but it leaves gaps in the sequence immediately after. The duplicate records consume rank numbers. For our scores, the result is 1, 2, 2, 4. The number 3 is skipped entirely.       `DENSE_RANK()` also assigns the same rank to ties, but it never leaves gaps in the sequence. It compresses the ranking numbers together. Our scores would be ranked 1, 2, 2, 3.        In practice, I use `ROW_NUMBER()` heavily for deduplication, `DENSE_RANK()` for building user leaderboards where it's weird to skip a place, and `RANK()` for strict statistical distributions.
 
-      Imagine we are grading a test and the scores are 100, 95, 95, and 90. 
-
-      `ROW_NUMBER()` is entirely sequential. It assigns a unique integer to every row regardless of ties. Our scores would be ranked 1, 2, 3, 4. Because it forces a sequence, the result is non-deterministic for ties unless you add a secondary tie-breaker column in the `ORDER BY`.
-
-      `RANK()` assigns the same rank to identical values, but it leaves gaps in the sequence immediately after. The duplicate records consume rank numbers. For our scores, the result is 1, 2, 2, 4. The number 3 is skipped entirely.
-
-      `DENSE_RANK()` also assigns the same rank to ties, but it never leaves gaps in the sequence. It compresses the ranking numbers together. Our scores would be ranked 1, 2, 2, 3. 
-
-      In practice, I use `ROW_NUMBER()` heavily for deduplication, `DENSE_RANK()` for building user leaderboards where it's weird to skip a place, and `RANK()` for strict statistical distributions.
     candidateMistakes: "Confusing RANK() and DENSE_RANK() gap behavior, or failing to mention non-determinism in ROW_NUMBER()."
     followUpQuestions:
       - "How do you select only the top 1 record per user using ROW_NUMBER()?"
@@ -127,13 +113,8 @@ interviewQuestions:
     question: "Scenario: A 50-billion row Window Function query computing 30-day moving averages is failing with Out-Of-Memory (OOM) errors in Spark/Snowflake. How do you diagnose and optimize it?"
     whyInterviewersAsk: "Tests senior-level distributed execution knowledge regarding window frame sorting, memory spilling, and partition skew."
     answer: |
-      OOM errors with window functions almost always point to a sorting bottleneck. Window operations require the query engine to sort all records within a partition in memory before it can slide the window frame.
+      OOM errors with window functions almost always point to a sorting bottleneck. Window operations require the query engine to sort all records within a partition in memory before it can slide the window frame.       When diagnosing this, I first look at the execution plan or query profile for massive disk spills (e.g., `Spilled Data to Disk: 500GB`) and check the `Sort` operator. If there is a severe skew—where one user ID or business key has 50 million rows while others have 10—a single worker node gets overloaded trying to sort that gigantic partition, crashing the executor.       To fix this, we need to minimize what gets sorted. First, I would ensure the partition key is highly granular so no single partition exceeds memory limits. Second, and crucially, I'd look at the window framing. The database often defaults to a logical `RANGE BETWEEN` which requires complex state tracking of date values. Switching this to explicit physical offsets, like `ROWS BETWEEN 29 PRECEDING AND CURRENT ROW`, is drastically more efficient because the engine just points to memory offsets rather than comparing logical date bounds.        Finally, I'd push any date filters into an upstream CTE. You never want to sort 10 years of data in a window function just to filter down to the last month in the outer query.
 
-      When diagnosing this, I first look at the execution plan or query profile for massive disk spills (e.g., `Spilled Data to Disk: 500GB`) and check the `Sort` operator. If there is a severe skew—where one user ID or business key has 50 million rows while others have 10—a single worker node gets overloaded trying to sort that gigantic partition, crashing the executor.
-
-      To fix this, we need to minimize what gets sorted. First, I would ensure the partition key is highly granular so no single partition exceeds memory limits. Second, and crucially, I'd look at the window framing. The database often defaults to a logical `RANGE BETWEEN` which requires complex state tracking of date values. Switching this to explicit physical offsets, like `ROWS BETWEEN 29 PRECEDING AND CURRENT ROW`, is drastically more efficient because the engine just points to memory offsets rather than comparing logical date bounds. 
-
-      Finally, I'd push any date filters into an upstream CTE. You never want to sort 10 years of data in a window function just to filter down to the last month in the outer query.
     candidateMistakes: "Suggesting B-tree indexes for distributed columnar data warehouses, or failing to understand the memory implications of RANGE vs ROWS frames."
     followUpQuestions:
       - "What is the performance difference between ROWS BETWEEN and RANGE BETWEEN?"
